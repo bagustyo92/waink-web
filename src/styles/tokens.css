@@ -1,0 +1,81 @@
+@import "tailwindcss";
+
+:root {
+  /* Core WAiNK HUD Surfaces (Measured from GTA 6 WAiNK references) */
+  --waink-header-bg: #24262e;
+  --waink-body-glass: rgba(28, 30, 36, 0.78);
+  --waink-screen-bg: #14161b;
+  --waink-panel-bg: #1d2027;
+  --waink-row-divider: rgba(255, 255, 255, 0.16);
+  --waink-border-subtle: rgba(255, 255, 255, 0.14);
+  --waink-pill-border: #454954;
+  --waink-hud-scrim: rgba(20, 22, 27, 0.78);
+
+  /* Typography Ink */
+  --waink-ink-primary: #ffffff;
+  --waink-ink-brand: #a1a5b0;
+  --waink-ink-label: #e2e4e9;
+  --waink-ink-muted: #8b909d;
+  --waink-text-legibility: 0 1px 2px rgba(0, 0, 0, 0.75);
+
+  /* Viewfinder Reticle */
+  --waink-reticle: rgba(255, 255, 255, 0.82);
+  --waink-reticle-secondary: rgba(255, 255, 255, 0.35);
+
+  /* Status Icon Badges (GTA 6 WAiNK circular badge style) */
+  --waink-icon-bg: #2b2e36;
+  --waink-green: #4ade80;
+  --waink-amber: #fbbf24;
+  --waink-red: #ef4444;
+
+  /* Brand App Icon Gradient — STRICTLY SCOPED TO WAiNK LOGO ONLY (antislop R-01) */
+  --waink-logo-gradient: linear-gradient(
+    135deg,
+    #60a5fa 0%,
+    #a78bfa 50%,
+    #f472b6 100%
+  );
+
+  /* Sharp Automotive HUD Radii (antislop R-11 — NO bubbly pills everywhere) */
+  --r-hud: 3px;
+  --r-btn: 6px;
+  --r-pill: 999px;
+
+  /* Typography */
+  --font-hud: "Barlow Condensed", "DIN Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100dvh;
+  background-color: var(--waink-screen-bg);
+  color: var(--waink-ink-primary);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.font-hud {
+  font-family: var(--font-hud);
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+}
+
+.hud-text-legible {
+  text-shadow: var(--waink-text-legibility);
+}
