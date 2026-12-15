@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="WAiNK App Icon">
+  <defs>
+    <linearGradient id="waink-bg" x1="18%" y1="12%" x2="84%" y2="88%">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="50%" stop-color="#A78BFA"/>
+      <stop offset="100%" stop-color="#F472B6"/>
+    </linearGradient>
+    <radialGradient id="waink-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <!-- Circular App Icon Base with crisp white ring -->
+  <circle cx="128" cy="128" r="118" fill="url(#waink-bg)" stroke="#FFFFFF" stroke-width="8"/>
+  <circle cx="128" cy="128" r="114" fill="url(#waink-glow)"/>
+  <!-- 6-Petal Radial Starburst Mark (GTA 6 WAiNK Reference) -->
+  <g fill="#FFFFFF" transform="translate(128,128)">
+    <path d="M 0 -18 C -10 -42, -13 -68, 0 -86 C 13 -68, 10 -42, 0 -18 Z"/>
+    <path d="M 0 -18 C -10 -42, -13 -68, 0 -86 C 13 -68, 10 -42, 0 -18 Z" transform="rotate(60)"/>
+    <path d="M 0 -18 C -10 -42, -13 -68, 0 -86 C 13 -68, 10 -42, 0 -18 Z" transform="rotate(120)"/>
+    <path d="M 0 -18 C -10 -42, -13 -68, 0 -86 C 13 -68, 10 -42, 0 -18 Z" transform="rotate(180)"/>
+    <path d="M 0 -18 C -10 -42, -13 -68, 0 -86 C 13 -68, 10 -42, 0 -18 Z" transform="rotate(240)"/>
+    <path d="M 0 -18 C -10 -42, -13 -68, 0 -86 C 13 -68, 10 -42, 0 -18 Z" transform="rotate(300)"/>
+  </g>
+</svg>
