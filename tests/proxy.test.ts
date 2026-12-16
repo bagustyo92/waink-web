@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GET, POST } from "../api/[...path]";
+import { GET, POST } from "../api/index";
 
 const envRef = (
   globalThis as { process?: { env: Record<string, string | undefined> } }
