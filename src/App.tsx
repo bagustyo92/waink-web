@@ -74,6 +74,14 @@ function isAuthRejectionCode(code: ApiErrorCode): boolean {
   return code === "UNAUTHORIZED" || code === "FORBIDDEN_EMAIL";
 }
 
+function isRetryableApiError(error: ApiError): boolean {
+  return (
+    error.code === "NETWORK_ERROR" ||
+    error.code === "SERVER_ERROR" ||
+    error.status >= 500
+  );
+}
+
 function formatApiErrorMessage(error: ApiError, dailyLimit?: number): string {
   switch (error.code) {
     case "UNAUTHORIZED":
@@ -86,7 +94,7 @@ function formatApiErrorMessage(error: ApiError, dailyLimit?: number): string {
       return error.message || "Gambar tidak dapat diproses. Coba ambil ulang.";
     case "RATE_LIMIT_EXCEEDED": {
       const resetNote = error.resetAt
-        ? ` Reset: ${error.resetAt}.`
+        ? ` Reset pukul 00:00 WIB (${error.resetAt}).`
         : " Reset pukul 00:00 WIB.";
       if (error.scope === "global") {
         return `Kuota harian global WAiNK habis.${resetNote}`;
@@ -95,8 +103,14 @@ function formatApiErrorMessage(error: ApiError, dailyLimit?: number): string {
       return `Kuota harian kamu${limitLabel} sudah habis.${resetNote}`;
     }
     case "NETWORK_ERROR":
-      return "Gagal terhubung ke server WAiNK API. Periksa koneksi internet.";
+      return "Gagal terhubung ke server WAiNK API. Periksa koneksi internet lalu coba lagi.";
     default:
+      if (error.status === 502 || error.status === 503 || error.status === 504) {
+        return (
+          error.message ||
+          "Layanan AI WAiNK sedang sibuk atau tidak merespons. Coba lagi."
+        );
+      }
       return error.message || "Terjadi gangguan pada server WAiNK.";
   }
 }
@@ -130,6 +144,10 @@ export function App({
   const [scanResult, setScanResult] = useState<ScanResponse | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [shellNotice, setShellNotice] = useState<string | null>(null);
+  const [shellNoticeCanRetry, setShellNoticeCanRetry] = useState(false);
+  const [isOffline, setIsOffline] = useState(
+    () => typeof navigator !== "undefined" && navigator.onLine === false,
+  );
   const [showFallbackButton, setShowFallbackButton] = useState(false);
 
   const [arSnapshot, setArSnapshot] =
@@ -164,6 +182,7 @@ export function App({
   const inFlightOriginRef = useRef<"manual" | "auto" | null>(null);
   const refreshAbortRef = useRef<AbortController | null>(null);
   const lastResultOriginRef = useRef<"manual" | "auto" | null>(null);
+  const lastFailedScanRef = useRef<ExecuteScanParams | null>(null);
   const videoElementRef = useRef<HTMLVideoElement | null>(null);
   const arEngineRef = useRef(new ArTrackerEngine());
 
@@ -196,6 +215,8 @@ export function App({
       setSelectedProfile(null);
       setActiveView("camera");
       setShellNotice(null);
+      setShellNoticeCanRetry(false);
+      lastFailedScanRef.current = null;
       setRefreshFeedback(null);
       setAuthError(message);
     },
@@ -205,6 +226,20 @@ export function App({
   useEffect(() => {
     setHistoryEntries(resolvedHistoryStore.list());
   }, [resolvedHistoryStore]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const handleOffline = () => setIsOffline(true);
+    const handleOnline = () => setIsOffline(false);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, []);
 
   useEffect(
     () => () => {
@@ -359,6 +394,8 @@ export function App({
 
       setIsScanning(true);
       setShellNotice(null);
+      setShellNoticeCanRetry(false);
+      lastFailedScanRef.current = null;
 
       let compressedBlob: Blob;
       try {
@@ -431,6 +468,14 @@ export function App({
           const errorUpdate = arEngineRef.current.onScanError(arTargetId);
           setArSnapshot(errorUpdate.snapshot);
         }
+        const canRetry = isRetryableApiError(result.error);
+        if (canRetry) {
+          lastFailedScanRef.current = {
+            origin: "manual",
+            prepareImage,
+          };
+        }
+        setShellNoticeCanRetry(canRetry);
         setShellNotice(
           formatApiErrorMessage(
             result.error,
@@ -716,6 +761,23 @@ export function App({
     setScanResult((prev) => (prev?.status === "UNKNOWN" ? null : prev));
   }, []);
 
+  const handleDismissNotice = useCallback(() => {
+    setShellNotice(null);
+    setShellNoticeCanRetry(false);
+    lastFailedScanRef.current = null;
+  }, []);
+
+  const handleRetryNotice = useCallback(() => {
+    const retryParams = lastFailedScanRef.current;
+    if (retryParams) {
+      void executeScan(retryParams);
+      return;
+    }
+    if (videoElementRef.current) {
+      handleShutterCapture(videoElementRef.current);
+    }
+  }, [executeScan, handleShutterCapture]);
+
   const handleOpenDetailFromCamera = useCallback(() => {
     if (scanResult?.status !== "FOUND") {
       return;
@@ -919,6 +981,8 @@ export function App({
       session={session}
       cameraClient={cameraClient}
       noticeMessage={shellNotice}
+      noticeCanRetry={shellNoticeCanRetry}
+      isOffline={isOffline}
       isScanning={isScanning}
       scanResult={scanResult}
       arSnapshot={arSnapshot}
@@ -926,6 +990,8 @@ export function App({
       onShutterCapture={handleShutterCapture}
       onTestPhotoSelect={handleTestPhotoSelect}
       onDismissUnknown={handleDismissUnknown}
+      onRetryNotice={handleRetryNotice}
+      onDismissNotice={handleDismissNotice}
       onToggleArPause={handleToggleArPause}
       onSelectArCar={handleSelectArCar}
       onVideoElementChange={handleVideoElementChange}

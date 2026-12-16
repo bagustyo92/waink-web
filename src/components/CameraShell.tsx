@@ -20,6 +20,8 @@ export interface CameraShellProps {
   session: SessionInfo;
   cameraClient: CameraClient;
   noticeMessage: string | null;
+  noticeCanRetry?: boolean;
+  isOffline?: boolean;
   isScanning: boolean;
   scanResult: ScanResponse | null;
   arSnapshot: ArTrackerSnapshot;
@@ -27,6 +29,8 @@ export interface CameraShellProps {
   onShutterCapture: (videoElement: HTMLVideoElement) => void;
   onTestPhotoSelect: (file: File) => void;
   onDismissUnknown: () => void;
+  onRetryNotice?: () => void;
+  onDismissNotice?: () => void;
   onToggleArPause: () => void;
   onSelectArCar: (carId: string) => void;
   onVideoElementChange?: (videoElement: HTMLVideoElement | null) => void;
@@ -60,6 +64,8 @@ export function CameraShell({
   session,
   cameraClient,
   noticeMessage,
+  noticeCanRetry = false,
+  isOffline = false,
   isScanning,
   scanResult,
   arSnapshot,
@@ -67,6 +73,8 @@ export function CameraShell({
   onShutterCapture,
   onTestPhotoSelect,
   onDismissUnknown,
+  onRetryNotice,
+  onDismissNotice,
   onToggleArPause,
   onSelectArCar,
   onVideoElementChange,
@@ -78,6 +86,7 @@ export function CameraShell({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraAttempt, setCameraAttempt] = useState(0);
   const [viewport, setViewport] =
     useState<VideoViewportMetrics>(INITIAL_VIEWPORT);
 
@@ -146,7 +155,7 @@ export function CameraShell({
       cancelled = true;
       activeHandle?.stop();
     };
-  }, [cameraClient]);
+  }, [cameraClient, cameraAttempt]);
 
   const isExhausted = session.quotaRemaining <= 0;
   const showCenterScanningPill = isScanning && arSnapshot.phase !== "SCANNING";
@@ -287,21 +296,74 @@ export function CameraShell({
           </div>
         )}
 
+        {isOffline && (
+          <div
+            data-testid="offline-banner"
+            role="status"
+            aria-live="polite"
+            className="pointer-events-auto flex w-full max-w-[336px] items-center justify-between gap-2 rounded-[var(--r-hud)] border border-[var(--waink-amber)] bg-[var(--waink-header-bg)] px-3.5 py-2.5 text-[12px] text-[var(--waink-ink-primary)]"
+          >
+            <span>
+              Koneksi internet terputus. Sambungkan kembali untuk memindai
+              mobil.
+            </span>
+          </div>
+        )}
+
         {cameraError && (
           <div
+            data-testid="camera-error-banner"
             role="status"
-            className="pointer-events-auto w-full max-w-[336px] rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-panel-bg)] px-3.5 py-2.5 text-center text-[12.5px] text-[var(--waink-ink-label)]"
+            className="pointer-events-auto flex w-full max-w-[336px] flex-col gap-2.5 rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-panel-bg)] px-3.5 py-3 text-center text-[12.5px] text-[var(--waink-ink-label)]"
           >
-            {cameraError}
+            <p className="m-0">{cameraError}</p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCameraAttempt((prev) => prev + 1)}
+                className="font-hud min-h-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3 text-[12px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-primary)] hover:bg-[var(--waink-icon-bg)]"
+              >
+                COBA IZIN KAMERA
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="font-hud min-h-[44px] cursor-pointer rounded-[var(--r-btn)] bg-[var(--waink-ink-primary)] px-3 text-[12px] font-bold tracking-[0.06em] uppercase text-[var(--waink-screen-bg)] hover:opacity-90"
+              >
+                PILIH FOTO UJI
+              </button>
+            </div>
           </div>
         )}
 
         {noticeMessage && (
           <div
             role="alert"
-            className="pointer-events-auto w-full max-w-[336px] rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 py-2.5 text-center text-[12.5px] text-[var(--waink-ink-primary)]"
+            className="pointer-events-auto flex w-full max-w-[336px] flex-col gap-2.5 rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 py-3 text-center text-[12.5px] text-[var(--waink-ink-primary)]"
           >
-            {noticeMessage}
+            <p className="m-0">{noticeMessage}</p>
+            {(noticeCanRetry || onDismissNotice) && (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {noticeCanRetry && onRetryNotice && (
+                  <button
+                    type="button"
+                    onClick={onRetryNotice}
+                    className="font-hud min-h-[44px] cursor-pointer rounded-[var(--r-btn)] bg-[var(--waink-ink-primary)] px-3.5 text-[12px] font-bold tracking-[0.06em] uppercase text-[var(--waink-screen-bg)] hover:opacity-90"
+                  >
+                    COBA LAGI
+                  </button>
+                )}
+                {onDismissNotice && (
+                  <button
+                    type="button"
+                    onClick={onDismissNotice}
+                    className="font-hud min-h-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-panel-bg)] px-3 text-[12px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-muted)] hover:text-[var(--waink-ink-primary)]"
+                  >
+                    TUTUP
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
