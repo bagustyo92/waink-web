@@ -12,6 +12,9 @@ export interface CameraShellProps {
   onTestPhotoSelect: (file: File) => void;
   onDismissUnknown: () => void;
   onSignOut: () => void;
+  onOpenDetail?: () => void;
+  onOpenHistory?: () => void;
+  historyCount?: number;
 }
 
 export function CameraShell({
@@ -24,6 +27,9 @@ export function CameraShell({
   onTestPhotoSelect,
   onDismissUnknown,
   onSignOut,
+  onOpenDetail,
+  onOpenHistory,
+  historyCount,
 }: CameraShellProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -155,6 +161,7 @@ export function CameraShell({
           <WainkSummaryCard
             key={`${scanResult.slug}:${scanResult.updatedAt}`}
             result={scanResult}
+            onOpenDetail={onOpenDetail}
           />
         )}
 
@@ -207,8 +214,8 @@ export function CameraShell({
       </div>
 
       {/* Bottom Minimal Controls matching GTA 6 WAiNK wireframe (>= 44px targets) */}
-      <footer className="relative z-10 grid grid-cols-3 items-center px-4 pb-[max(20px,env(safe-area-inset-bottom))]">
-        <div className="flex justify-start">
+      <footer className="relative z-10 flex items-center justify-between gap-2 px-3 pb-[max(20px,env(safe-area-inset-bottom))]">
+        <div className="flex min-w-0 items-center gap-1.5">
           <input
             ref={fileInputRef}
             type="file"
@@ -221,13 +228,22 @@ export function CameraShell({
             type="button"
             disabled={isScanning}
             onClick={() => fileInputRef.current?.click()}
-            className="font-hud min-h-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] px-4 text-[13px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)] disabled:opacity-50"
+            className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] px-3 text-[13px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)] disabled:opacity-50"
           >
             FOTO
           </button>
+          {onOpenHistory && (
+            <button
+              type="button"
+              onClick={onOpenHistory}
+              className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] px-2.5 text-[13px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
+            >
+              HISTORY{historyCount && historyCount > 0 ? ` (${historyCount})` : ""}
+            </button>
+          )}
         </div>
 
-        <div className="flex justify-center">
+        <div className="flex shrink-0 justify-center">
           <button
             type="button"
             aria-label="Scan mobil"
@@ -239,11 +255,11 @@ export function CameraShell({
           </button>
         </div>
 
-        <div className="flex justify-end">
+        <div className="flex min-w-0 justify-end">
           <button
             type="button"
             onClick={onSignOut}
-            className="font-hud min-h-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] px-4 text-[13px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
+            className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] px-3 text-[13px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
           >
             KELUAR
           </button>

@@ -1,6 +1,7 @@
 import type {
   ApiError,
   ApiResult,
+  RefreshCarOptions,
   ScanCarOptions,
   ScanResponse,
   SessionInfo,
@@ -130,6 +131,9 @@ export function createWainkApiClient(
     ): Promise<ApiResult<ScanResponse>> {
       const formData = new FormData();
       formData.append("image", scanOptions.image, "scan.jpg");
+      if (scanOptions.forceRefresh) {
+        formData.append("forceRefresh", "true");
+      }
 
       return executeRequest<ScanResponse>("/api/scan", {
         method: "POST",
@@ -138,6 +142,25 @@ export function createWainkApiClient(
         },
         body: formData,
         signal: scanOptions.signal,
+      });
+    },
+
+    refreshCar(
+      idToken: string,
+      refreshOptions: RefreshCarOptions,
+    ): Promise<ApiResult<ScanResponse>> {
+      return executeRequest<ScanResponse>("/api/scan", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          slug: refreshOptions.slug,
+          identity: refreshOptions.identity,
+          forceRefresh: true,
+        }),
+        signal: refreshOptions.signal,
       });
     },
   };

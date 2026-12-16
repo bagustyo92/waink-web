@@ -3,13 +3,23 @@ import { parseJwtExpMs } from "./auth/jwtExp";
 import { createBrowserImageProcessor } from "./capture/imageProcessor";
 import { AuthGate } from "./components/AuthGate";
 import { CameraShell } from "./components/CameraShell";
+import { ScanHistoryView } from "./components/ScanHistoryView";
+import {
+  type DetailFeedback,
+  WainkDetailView,
+} from "./components/WainkDetailView";
+import { createLocalStorageHistoryStore } from "./history/scanHistoryStore";
 import type {
   ApiError,
   ApiErrorCode,
+  AppView,
   CameraClient,
+  CarProfile,
   GoogleAuthClient,
   ImageProcessor,
   PromptUnavailableReason,
+  ScanHistoryEntry,
+  ScanHistoryStore,
   ScanResponse,
   SessionInfo,
   WainkApiClient,
@@ -22,6 +32,7 @@ export interface AppProps {
   apiClient: WainkApiClient;
   cameraClient: CameraClient;
   imageProcessor?: ImageProcessor;
+  historyStore?: ScanHistoryStore;
   clock?: () => number;
 }
 
@@ -61,11 +72,17 @@ export function App({
   apiClient,
   cameraClient,
   imageProcessor,
+  historyStore,
   clock = () => Date.now(),
 }: AppProps) {
   const resolvedImageProcessor = useMemo(
     () => imageProcessor ?? createBrowserImageProcessor(),
     [imageProcessor],
+  );
+
+  const resolvedHistoryStore = useMemo(
+    () => historyStore ?? createLocalStorageHistoryStore(),
+    [historyStore],
   );
 
   const [idToken, setIdToken] = useState<string | null>(null);
@@ -77,6 +94,18 @@ export function App({
   const [shellNotice, setShellNotice] = useState<string | null>(null);
   const [showFallbackButton, setShowFallbackButton] = useState(false);
 
+  const [activeView, setActiveView] = useState<AppView>("camera");
+  const [selectedProfile, setSelectedProfile] = useState<CarProfile | null>(
+    null,
+  );
+  const [historyEntries, setHistoryEntries] = useState<ScanHistoryEntry[]>(() =>
+    resolvedHistoryStore.list(),
+  );
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshFeedback, setRefreshFeedback] = useState<DetailFeedback | null>(
+    null,
+  );
+
   const activeSessionRef = useRef<SessionInfo | null>(null);
   activeSessionRef.current = session;
 
@@ -85,27 +114,48 @@ export function App({
 
   const sessionGenerationRef = useRef(0);
   const scanAbortRef = useRef<AbortController | null>(null);
+  const refreshAbortRef = useRef<AbortController | null>(null);
 
   const cancelInFlightScan = useCallback(() => {
     scanAbortRef.current?.abort();
     scanAbortRef.current = null;
   }, []);
 
+  const cancelInFlightRefresh = useCallback(() => {
+    refreshAbortRef.current?.abort();
+    refreshAbortRef.current = null;
+  }, []);
+
   const resetToAuthGate = useCallback(
     (message: string | null) => {
       sessionGenerationRef.current += 1;
       cancelInFlightScan();
+      cancelInFlightRefresh();
       setIsScanning(false);
+      setIsRefreshing(false);
       setIdToken(null);
       setSession(null);
       setScanResult(null);
+      setSelectedProfile(null);
+      setActiveView("camera");
       setShellNotice(null);
+      setRefreshFeedback(null);
       setAuthError(message);
     },
-    [cancelInFlightScan],
+    [cancelInFlightRefresh, cancelInFlightScan],
   );
 
-  useEffect(() => () => cancelInFlightScan(), [cancelInFlightScan]);
+  useEffect(() => {
+    setHistoryEntries(resolvedHistoryStore.list());
+  }, [resolvedHistoryStore]);
+
+  useEffect(
+    () => () => {
+      cancelInFlightScan();
+      cancelInFlightRefresh();
+    },
+    [cancelInFlightRefresh, cancelInFlightScan],
+  );
 
   const verifyCredential = useCallback(
     async (credential: string) => {
@@ -121,7 +171,7 @@ export function App({
 
       if (!result.ok) {
         if (wasAuthenticated && !isAuthRejectionCode(result.error.code)) {
-          // Keep active camera session alive on transient network/server errors during silent refresh
+          // Keep active session alive on transient network/server errors during silent refresh
           setShellNotice(formatApiErrorMessage(result.error));
           return;
         }
@@ -318,8 +368,14 @@ export function App({
             }
           : prev,
       );
+
+      if (result.data.status === "FOUND") {
+        const savedAt = new Date(clockRef.current()).toISOString();
+        const updatedEntries = resolvedHistoryStore.save(result.data, savedAt);
+        setHistoryEntries(updatedEntries);
+      }
     },
-    [apiClient, idToken, isScanning, resetToAuthGate],
+    [apiClient, idToken, isScanning, resetToAuthGate, resolvedHistoryStore],
   );
 
   const handleShutterCapture = useCallback(
@@ -342,6 +398,163 @@ export function App({
     setScanResult((prev) => (prev?.status === "UNKNOWN" ? null : prev));
   }, []);
 
+  const handleOpenDetailFromCamera = useCallback(() => {
+    if (scanResult?.status !== "FOUND") {
+      return;
+    }
+    cancelInFlightScan();
+    setIsScanning(false);
+    setSelectedProfile(scanResult);
+    setRefreshFeedback(null);
+    setActiveView("detail");
+  }, [cancelInFlightScan, scanResult]);
+
+  const handleOpenHistory = useCallback(() => {
+    cancelInFlightScan();
+    setIsScanning(false);
+    setHistoryEntries(resolvedHistoryStore.list());
+    setActiveView("history");
+  }, [cancelInFlightScan, resolvedHistoryStore]);
+
+  const handleSelectHistoryEntry = useCallback((profile: CarProfile) => {
+    setSelectedProfile(profile);
+    setRefreshFeedback(null);
+    setActiveView("detail");
+  }, []);
+
+  const handleClearHistory = useCallback(() => {
+    resolvedHistoryStore.clear();
+    setHistoryEntries([]);
+  }, [resolvedHistoryStore]);
+
+  const handleBackToCamera = useCallback(() => {
+    cancelInFlightRefresh();
+    setIsRefreshing(false);
+    setRefreshFeedback(null);
+    setActiveView("camera");
+  }, [cancelInFlightRefresh]);
+
+  const handleRefreshDetail = useCallback(async () => {
+    if (!idToken || !selectedProfile || isRefreshing) {
+      return;
+    }
+
+    if (!apiClient.refreshCar) {
+      setRefreshFeedback({
+        tone: "error",
+        message: "Fitur refresh harga belum tersedia pada koneksi API ini.",
+      });
+      return;
+    }
+
+    const refreshGeneration = sessionGenerationRef.current;
+    const controller = new AbortController();
+    refreshAbortRef.current = controller;
+
+    setIsRefreshing(true);
+    setRefreshFeedback(null);
+
+    const result = await apiClient.refreshCar(idToken, {
+      slug: selectedProfile.slug,
+      identity: selectedProfile.identity,
+      signal: controller.signal,
+    });
+
+    if (
+      controller.signal.aborted ||
+      sessionGenerationRef.current !== refreshGeneration
+    ) {
+      return;
+    }
+
+    refreshAbortRef.current = null;
+    setIsRefreshing(false);
+
+    if (!result.ok) {
+      if (isAuthRejectionCode(result.error.code)) {
+        resetToAuthGate(formatApiErrorMessage(result.error));
+        return;
+      }
+      if (result.error.code === "RATE_LIMIT_EXCEEDED") {
+        setSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                quotaRemaining: 0,
+                resetAt: result.error.resetAt ?? prev.resetAt,
+              }
+            : prev,
+        );
+      }
+      setRefreshFeedback({
+        tone: "error",
+        message: formatApiErrorMessage(
+          result.error,
+          activeSessionRef.current?.dailyLimit,
+        ),
+      });
+      return;
+    }
+
+    setSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            quotaRemaining: result.data.quotaRemaining,
+            dailyLimit: result.data.dailyLimit,
+            resetAt: result.data.resetAt,
+          }
+        : prev,
+    );
+
+    if (result.data.status !== "FOUND") {
+      setRefreshFeedback({
+        tone: "warning",
+        message:
+          "Data terbaru belum dapat dimuat saat ini. Menampilkan data sebelumnya.",
+      });
+      return;
+    }
+
+    const refreshedProfile = result.data;
+    setSelectedProfile(refreshedProfile);
+    setScanResult((prev) =>
+      prev?.status === "FOUND" && prev.slug === refreshedProfile.slug
+        ? refreshedProfile
+        : prev,
+    );
+
+    const savedAt = new Date(clockRef.current()).toISOString();
+    setHistoryEntries(resolvedHistoryStore.save(refreshedProfile, savedAt));
+
+    if (
+      refreshedProfile.refreshCooldownSeconds &&
+      refreshedProfile.refreshCooldownSeconds > 0
+    ) {
+      const remainingMinutes = Math.max(
+        1,
+        Math.ceil(refreshedProfile.refreshCooldownSeconds / 60),
+      );
+      setRefreshFeedback({
+        tone: "warning",
+        message: `Harga baru saja diperbarui. Coba refresh lagi dalam ${remainingMinutes} menit.`,
+      });
+      return;
+    }
+
+    setRefreshFeedback({
+      tone: "success",
+      message: "Harga dan data mobil berhasil diperbarui.",
+    });
+  }, [
+    apiClient,
+    idToken,
+    isRefreshing,
+    resetToAuthGate,
+    resolvedHistoryStore,
+    selectedProfile,
+  ]);
+
   if (!session) {
     return (
       <AuthGate
@@ -350,6 +563,31 @@ export function App({
         showFallbackButton={showFallbackButton}
         onSignInClick={handleSignInClick}
         onMountFallbackButton={handleMountFallbackButton}
+      />
+    );
+  }
+
+  if (activeView === "detail" && selectedProfile) {
+    return (
+      <WainkDetailView
+        profile={selectedProfile}
+        onBackToCamera={handleBackToCamera}
+        onRefresh={() => {
+          void handleRefreshDetail();
+        }}
+        isRefreshing={isRefreshing}
+        refreshFeedback={refreshFeedback}
+      />
+    );
+  }
+
+  if (activeView === "history") {
+    return (
+      <ScanHistoryView
+        entries={historyEntries}
+        onBackToCamera={handleBackToCamera}
+        onSelectEntry={handleSelectHistoryEntry}
+        onClearHistory={handleClearHistory}
       />
     );
   }
@@ -365,6 +603,9 @@ export function App({
       onTestPhotoSelect={handleTestPhotoSelect}
       onDismissUnknown={handleDismissUnknown}
       onSignOut={handleSignOut}
+      onOpenDetail={handleOpenDetailFromCamera}
+      onOpenHistory={handleOpenHistory}
+      historyCount={historyEntries.length}
     />
   );
 }
