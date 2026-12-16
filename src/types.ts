@@ -122,6 +122,16 @@ export interface WainkApiClient {
 export interface ImageProcessor {
   captureFromVideo(videoElement: HTMLVideoElement): Promise<Blob>;
   processFile(file: Blob): Promise<Blob>;
+  captureCropFromVideo?(
+    videoElement: HTMLVideoElement,
+    box: NormalizedBox,
+  ): Promise<Blob>;
+  sampleCropPixels?(
+    videoElement: HTMLVideoElement,
+    box: NormalizedBox,
+    sampleWidth: number,
+    sampleHeight: number,
+  ): Uint8ClampedArray | null;
 }
 
 export type PromptUnavailableReason = "suppressed" | "unconfigured";
@@ -146,4 +156,54 @@ export interface CameraStreamHandle {
 
 export interface CameraClient {
   start(videoElement: HTMLVideoElement): Promise<CameraStreamHandle>;
+}
+
+// --- Ticket 03: Live AR Multi-Car Hover ---
+
+/** Normalized [0, 1] bounding box in source video coordinates */
+export interface NormalizedBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface RawCarDetection {
+  box: NormalizedBox;
+  score: number;
+  label: string;
+}
+
+export interface CarDetector {
+  init(): Promise<void>;
+  detect(
+    videoElement: HTMLVideoElement,
+    timestampMs: number,
+  ): RawCarDetection[] | Promise<RawCarDetection[]>;
+  dispose(): void;
+}
+
+export type ArTrackerPhase =
+  | "IDLE"
+  | "TRACKING"
+  | "LOCKED"
+  | "SCANNING"
+  | "RESULT_LOCKED";
+
+export type ArDetectorStatus = "loading" | "ready" | "fallback";
+
+export interface TrackedCar {
+  id: string;
+  box: NormalizedBox;
+  score: number;
+  isActive: boolean;
+  stabilityProgress: number;
+}
+
+export interface ArTrackerSnapshot {
+  phase: ArTrackerPhase;
+  paused: boolean;
+  cars: TrackedCar[];
+  activeCarId: string | null;
+  activeResult: ScanFoundResponse | null;
 }

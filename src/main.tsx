@@ -4,6 +4,7 @@ import { createBrowserCameraClient } from "./adapters/cameraClient";
 import { createGoogleAuthClient } from "./adapters/googleAuthClient";
 import { createWainkApiClient } from "./adapters/wainkApiClient";
 import { App } from "./App";
+import { createMediaPipeCarDetector } from "./ar/carDetector";
 import { createBrowserImageProcessor } from "./capture/imageProcessor";
 import "./styles/tokens.css";
 
@@ -15,6 +16,7 @@ const authClient = createGoogleAuthClient(googleClientId);
 const apiClient = createWainkApiClient({ baseUrl: apiBaseUrl });
 const cameraClient = createBrowserCameraClient();
 const imageProcessor = createBrowserImageProcessor();
+const carDetector = createMediaPipeCarDetector();
 
 const rootElement = document.getElementById("root");
 if (!rootElement) {
@@ -28,6 +30,7 @@ createRoot(rootElement).render(
       apiClient={apiClient}
       cameraClient={cameraClient}
       imageProcessor={imageProcessor}
+      carDetector={carDetector}
     />
   </StrictMode>,
 );
