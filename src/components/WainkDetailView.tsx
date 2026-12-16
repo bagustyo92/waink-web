@@ -11,7 +11,7 @@ import {
 } from "./carCardHelpers";
 
 export interface DetailFeedback {
-  tone: "info" | "warning" | "error" | "success";
+  tone: "warning" | "error" | "success";
   message: string;
 }
 
@@ -45,7 +45,7 @@ function DetailRow({
       }`}
     >
       <span
-        className={`font-hud min-w-0 break-words text-[13.5px] font-bold tracking-[0.05em] uppercase ${
+        className={`font-hud min-w-0 max-w-[46%] shrink-0 break-words text-[13.5px] font-bold tracking-[0.05em] uppercase ${
           isMutedLabel
             ? "text-[var(--waink-ink-brand)]"
             : "text-[var(--waink-ink-label)]"
@@ -53,8 +53,8 @@ function DetailRow({
       >
         {label}
       </span>
-      <span className="flex min-w-0 shrink-0 items-center gap-2 text-right">
-        <span className="font-hud tabular-nums text-[14.5px] font-extrabold tracking-[0.03em] uppercase text-[var(--waink-ink-primary)]">
+      <span className="flex min-w-0 flex-1 items-center justify-end gap-2 text-right">
+        <span className="font-hud min-w-0 break-words tabular-nums text-[14.5px] font-extrabold tracking-[0.03em] uppercase text-[var(--waink-ink-primary)]">
           {value}
         </span>
         {trailing}

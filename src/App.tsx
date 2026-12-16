@@ -8,7 +8,7 @@ import {
   createMediaPipeCarDetector,
 } from "./ar/carDetector";
 import {
-  computeDHashFromRgba,
+  computeSafeDHashFromRgba,
   DHASH_SAMPLE_HEIGHT,
   DHASH_SAMPLE_WIDTH,
 } from "./ar/perceptualHash";
@@ -161,6 +161,7 @@ export function App({
   const sessionGenerationRef = useRef(0);
   const scanSequenceRef = useRef(0);
   const scanAbortRef = useRef<AbortController | null>(null);
+  const inFlightOriginRef = useRef<"manual" | "auto" | null>(null);
   const refreshAbortRef = useRef<AbortController | null>(null);
   const lastResultOriginRef = useRef<"manual" | "auto" | null>(null);
   const videoElementRef = useRef<HTMLVideoElement | null>(null);
@@ -170,6 +171,7 @@ export function App({
     scanSequenceRef.current += 1;
     scanAbortRef.current?.abort();
     scanAbortRef.current = null;
+    inFlightOriginRef.current = null;
     setIsScanning(false);
   }, []);
 
@@ -346,6 +348,7 @@ export function App({
       scanAbortRef.current?.abort();
       const controller = new AbortController();
       scanAbortRef.current = controller;
+      inFlightOriginRef.current = origin;
       const scanSeq = ++scanSequenceRef.current;
       const scanGeneration = sessionGenerationRef.current;
 
@@ -369,6 +372,7 @@ export function App({
           return;
         }
         scanAbortRef.current = null;
+        inFlightOriginRef.current = null;
         setIsScanning(false);
         if (origin === "auto" && arTargetId) {
           const errorUpdate = arEngineRef.current.onScanError(arTargetId);
@@ -404,6 +408,7 @@ export function App({
       }
 
       scanAbortRef.current = null;
+      inFlightOriginRef.current = null;
       setIsScanning(false);
 
       if (!result.ok) {
@@ -491,7 +496,7 @@ export function App({
       if (!rgba) {
         return null;
       }
-      return computeDHashFromRgba(
+      return computeSafeDHashFromRgba(
         rgba,
         DHASH_SAMPLE_WIDTH,
         DHASH_SAMPLE_HEIGHT,
@@ -627,11 +632,16 @@ export function App({
       }
 
       const videoEl = videoElementRef.current;
-      if (videoEl && !arEngineRef.current.getSnapshot().paused) {
+      const isManualScanInFlight = () => inFlightOriginRef.current === "manual";
+      if (
+        videoEl &&
+        !arEngineRef.current.getSnapshot().paused &&
+        !isManualScanInFlight()
+      ) {
         const nowMs = clockRef.current();
         try {
           const detections = await resolvedCarDetector.detect(videoEl, nowMs);
-          if (!cancelled) {
+          if (!cancelled && !isManualScanInFlight()) {
             handleArFrameRef.current(detections, videoEl, nowMs);
           }
         } catch {
@@ -711,8 +721,8 @@ export function App({
       return;
     }
     cancelInFlightScan();
-    const pauseReset = arEngineRef.current.onManualOverride();
-    setArSnapshot(pauseReset.snapshot);
+    const suspended = arEngineRef.current.suspendView();
+    setArSnapshot(suspended.snapshot);
     setSelectedProfile(scanResult);
     setRefreshFeedback(null);
     setActiveView("detail");
@@ -720,8 +730,8 @@ export function App({
 
   const handleOpenHistory = useCallback(() => {
     cancelInFlightScan();
-    const pauseReset = arEngineRef.current.onManualOverride();
-    setArSnapshot(pauseReset.snapshot);
+    const suspended = arEngineRef.current.suspendView();
+    setArSnapshot(suspended.snapshot);
     setHistoryEntries(resolvedHistoryStore.list());
     setActiveView("history");
   }, [cancelInFlightScan, resolvedHistoryStore]);

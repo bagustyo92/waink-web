@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
+import { ArTrackerEngine } from "../src/ar/arTrackerEngine";
 import { AR_DETECTION_INTERVAL_MS } from "../src/ar/carDetector";
+import { computeSafeDHashFromRgba } from "../src/ar/perceptualHash";
 import type {
   CameraClient,
   CarDetector,
@@ -302,5 +304,175 @@ describe("Ticket 03 + Ticket 04 combined AR hover, Detail pause & Refresh integr
     expect(screen.getByTestId("waink-summary-card")).toHaveTextContent(
       "RP 205 – 255 JT",
     );
+  });
+
+  it("does not abort an in-flight manual shutter scan when AR auto-lock ticks past 0.9s", async () => {
+    vi.useFakeTimers();
+
+    let onCredential: ((idToken: string) => void) | null = null;
+    let currentNowMs = Date.parse("2026-12-16T01:00:00Z");
+    let capturedManualSignal: AbortSignal | undefined;
+    let resolveManualScan:
+      | ((res: { ok: true; data: ScanFoundResponse }) => void)
+      | null = null;
+
+    const authClient: GoogleAuthClient = {
+      initialize: vi.fn((handlers) => {
+        onCredential = handlers.onCredential;
+      }),
+      promptSignIn: vi.fn(),
+      renderFallbackButton: vi.fn(() => true),
+      requestSilentRefresh: vi.fn(),
+      signOut: vi.fn(),
+      dispose: vi.fn(),
+    };
+
+    const scanCar = vi.fn<WainkApiClient["scanCar"]>((_token, opts) => {
+      capturedManualSignal = opts.signal;
+      return new Promise((resolve) => {
+        resolveManualScan = resolve;
+      });
+    });
+
+    const apiClient: WainkApiClient = {
+      verifySession: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          authenticated: true as const,
+          quotaRemaining: 15,
+          dailyLimit: 15,
+          resetAt: "2026-12-17T00:00:00+07:00",
+        },
+      })),
+      scanCar,
+    };
+
+    const cameraClient: CameraClient = {
+      start: vi.fn(async () => ({ stop: vi.fn() })),
+    };
+
+    const imageProcessor: ImageProcessor = {
+      captureFromVideo: vi.fn(
+        async () => new Blob([new Uint8Array(64)], { type: "image/jpeg" }),
+      ),
+      captureCropFromVideo: vi.fn(
+        async () => new Blob([new Uint8Array(48)], { type: "image/jpeg" }),
+      ),
+      processFile: vi.fn(
+        async () => new Blob([new Uint8Array(64)], { type: "image/jpeg" }),
+      ),
+      sampleCropPixels: vi.fn((_v, _b, w, h) => makeGradientRgba(w, h)),
+    };
+
+    const carDetector: CarDetector = {
+      init: vi.fn(async () => {}),
+      detect: vi.fn(() => [
+        {
+          label: "car",
+          score: 0.94,
+          box: { x: 0.25, y: 0.3, width: 0.5, height: 0.35 },
+        },
+      ]),
+      dispose: vi.fn(),
+    };
+
+    render(
+      <App
+        authClient={authClient}
+        apiClient={apiClient}
+        cameraClient={cameraClient}
+        imageProcessor={imageProcessor}
+        carDetector={carDetector}
+        clock={() => currentNowMs}
+      />,
+    );
+
+    await act(async () => {
+      onCredential?.(makeJwtWithExp(Math.floor(currentNowMs / 1000) + 3600));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Advance 6 ticks (~540ms) so AR is actively TRACKING (< 900ms)
+    for (let i = 0; i < 6; i += 1) {
+      currentNowMs += AR_DETECTION_INTERVAL_MS;
+      await act(async () => {
+        vi.advanceTimersByTime(AR_DETECTION_INTERVAL_MS);
+        await Promise.resolve();
+      });
+    }
+    expect(scanCar).not.toHaveBeenCalled();
+
+    // User presses manual shutter while AR is tracking
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /scan mobil/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(scanCar).toHaveBeenCalledTimes(1);
+    expect(capturedManualSignal?.aborted).toBe(false);
+
+    // Advance 12 more AR ticks (> 1s) while manual scan is still in flight
+    for (let i = 0; i < 12; i += 1) {
+      currentNowMs += AR_DETECTION_INTERVAL_MS;
+      await act(async () => {
+        vi.advanceTimersByTime(AR_DETECTION_INTERVAL_MS);
+        await Promise.resolve();
+      });
+    }
+
+    // Manual scan must NOT be aborted or overridden by AR auto-lock!
+    expect(capturedManualSignal?.aborted).toBe(false);
+    expect(scanCar).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveManualScan?.({ ok: true, data: INITIAL_SCAN });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("waink-summary-card")).toBeInTheDocument();
+  });
+
+  it("rejects uniform blank crops in computeSafeDHashFromRgba and releases pinned focus on UNKNOWN", () => {
+    const uniformBlack = new Uint8ClampedArray(9 * 8 * 4);
+    expect(computeSafeDHashFromRgba(uniformBlack, 9, 8)).toBeNull();
+    expect(computeSafeDHashFromRgba(makeGradientRgba(9, 8), 9, 8)).toHaveLength(
+      16,
+    );
+
+    const engine = new ArTrackerEngine();
+    const centerCar: RawCarDetection = {
+      label: "car",
+      score: 0.9,
+      box: { x: 0.35, y: 0.35, width: 0.3, height: 0.3 },
+    };
+    const sideCar: RawCarDetection = {
+      label: "car",
+      score: 0.85,
+      box: { x: 0.02, y: 0.35, width: 0.25, height: 0.3 },
+    };
+
+    const first = engine.processFrame([centerCar, sideCar], 1000);
+    const secondary = first.snapshot.cars.find((c) => !c.isActive)!;
+
+    // Tap secondary car -> pins it and starts scan
+    const tapped = engine.selectCar(secondary.id, 1100);
+    expect(tapped.scanRequest?.targetId).toBe(secondary.id);
+
+    // UNKNOWN returns -> clears pin so next frame returns focus to center car
+    engine.onScanResult(
+      secondary.id,
+      {
+        status: "UNKNOWN",
+        reason: "low_confidence",
+        confidence: 0.3,
+        quotaRemaining: 14,
+        dailyLimit: 15,
+        resetAt: "2026-12-17T00:00:00+07:00",
+      },
+      null,
+    );
+
+    const next = engine.processFrame([centerCar, sideCar], 1200);
+    expect(next.snapshot.activeCarId).not.toBe(secondary.id);
   });
 });

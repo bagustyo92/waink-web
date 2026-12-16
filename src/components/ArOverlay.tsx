@@ -85,9 +85,9 @@ export function ArOverlay({
               aria-label={`Tap to scan car ${idx}`}
               onClick={() => onSelectCar(car.id)}
               style={positionStyle}
-              className="pointer-events-auto absolute min-h-[44px] min-w-[44px] cursor-pointer rounded-[2px] border border-dashed border-[var(--waink-reticle-secondary)] bg-transparent text-left transition-colors hover:border-[var(--waink-reticle)] focus-visible:outline-2 focus-visible:outline-[var(--waink-ink-primary)]"
+              className="pointer-events-auto absolute min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-hud)] border border-dashed border-[var(--waink-reticle-secondary)] bg-transparent text-left transition-colors hover:border-[var(--waink-reticle)] focus-visible:outline-2 focus-visible:outline-[var(--waink-ink-primary)]"
             >
-              <span className="font-hud hud-text-legible absolute -top-5 left-0 inline-block whitespace-nowrap rounded-[2px] bg-[var(--waink-hud-scrim)] px-1.5 py-0.5 text-[10px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)]">
+              <span className="font-hud hud-text-legible absolute -top-5 left-0 inline-block whitespace-nowrap rounded-[var(--r-hud)] bg-[var(--waink-hud-scrim)] px-1.5 py-0.5 text-[10px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)]">
                 TAP TO SCAN
               </span>
             </button>

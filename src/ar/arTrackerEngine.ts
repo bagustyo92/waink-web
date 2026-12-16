@@ -385,14 +385,8 @@ export class ArTrackerEngine {
       this.phase = "RESULT_LOCKED";
       this.stabilityProgress = 1;
     } else {
-      // UNKNOWN: gracefully reset reticle to standby and suppress re-spam on unchanged box
-      const activeCar = this.tracked.find((c) => c.id === targetId) ?? null;
-      this.activeResult = null;
-      this.phase = activeCar ? "TRACKING" : "IDLE";
-      this.stabilityProgress = 0;
-      this.stableSinceMs = null;
-      this.suppressedTargetId = activeCar ? targetId : null;
-      this.suppressedAnchorBox = activeCar ? activeCar.box : null;
+      // UNKNOWN: gracefully reset reticle to standby, release pin, and suppress re-spam on unchanged box
+      this.resetActiveTargetToStandby(targetId);
     }
 
     return {
@@ -413,12 +407,7 @@ export class ArTrackerEngine {
       };
     }
 
-    const activeCar = this.tracked.find((c) => c.id === targetId) ?? null;
-    this.phase = activeCar ? "TRACKING" : "IDLE";
-    this.stabilityProgress = 0;
-    this.stableSinceMs = null;
-    this.suppressedTargetId = activeCar ? targetId : null;
-    this.suppressedAnchorBox = activeCar ? activeCar.box : null;
+    this.resetActiveTargetToStandby(targetId);
 
     return {
       snapshot: this.getSnapshot(),
@@ -426,6 +415,17 @@ export class ArTrackerEngine {
       scanRequest: null,
       cacheHit: null,
     };
+  }
+
+  private resetActiveTargetToStandby(targetId: string): void {
+    const activeCar = this.tracked.find((c) => c.id === targetId) ?? null;
+    this.activeResult = null;
+    this.pinnedCarId = null;
+    this.phase = activeCar ? "TRACKING" : "IDLE";
+    this.stabilityProgress = 0;
+    this.stableSinceMs = null;
+    this.suppressedTargetId = activeCar ? targetId : null;
+    this.suppressedAnchorBox = activeCar ? activeCar.box : null;
   }
 
   setPaused(paused: boolean): ArEngineUpdateResult {
@@ -464,9 +464,34 @@ export class ArTrackerEngine {
     const wasScanning = this.phase === "SCANNING";
     if (wasScanning) {
       this.phase = this.tracked.length > 0 ? "TRACKING" : "IDLE";
-      this.stabilityProgress = 0;
-      this.stableSinceMs = null;
     }
+    // Always reset stability progress so auto-lock does not fire over a manual capture
+    this.stabilityProgress = 0;
+    this.stableSinceMs = null;
+    return {
+      snapshot: this.getSnapshot(),
+      shouldAbortScan: wasScanning,
+      scanRequest: null,
+      cacheHit: null,
+    };
+  }
+
+  /**
+   * Clears active live tracks when leaving the camera view (Detail/History) while
+   * preserving the in-memory perceptual-hash session cache for instant zero-API resume.
+   */
+  suspendView(): ArEngineUpdateResult {
+    const wasScanning = this.phase === "SCANNING";
+    this.phase = "IDLE";
+    this.tracked = [];
+    this.activeCarId = null;
+    this.pinnedCarId = null;
+    this.stableSinceMs = null;
+    this.anchorBox = null;
+    this.stabilityProgress = 0;
+    this.activeResult = null;
+    this.suppressedTargetId = null;
+    this.suppressedAnchorBox = null;
     return {
       snapshot: this.getSnapshot(),
       shouldAbortScan: wasScanning,

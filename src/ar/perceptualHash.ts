@@ -66,6 +66,42 @@ export function computeDHashFromRgba(
   return hex;
 }
 
+export const MIN_HASH_LUMA_SPREAD = 4;
+
+/**
+ * Computes a 64-bit dHash only when pixel dimensions are valid and the crop has
+ * real visual contrast (preventing flat/blank frames from colliding on an all-zero hash).
+ */
+export function computeSafeDHashFromRgba(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+): string | null {
+  if (width < 2 || height < 1 || rgba.length < width * height * 4) {
+    return null;
+  }
+
+  let minLuma = 255;
+  let maxLuma = 0;
+  for (let y = 0; y < DHASH_SAMPLE_HEIGHT; y += 1) {
+    for (let x = 0; x < DHASH_SAMPLE_WIDTH; x += 1) {
+      const luma = sampleLuma(rgba, width, height, x, y);
+      if (luma < minLuma) {
+        minLuma = luma;
+      }
+      if (luma > maxLuma) {
+        maxLuma = luma;
+      }
+    }
+  }
+
+  if (maxLuma - minLuma < MIN_HASH_LUMA_SPREAD) {
+    return null;
+  }
+
+  return computeDHashFromRgba(rgba, width, height);
+}
+
 /**
  * Computes Hamming distance between two equal-length hex strings (0..64 for 16-char dHash).
  */
