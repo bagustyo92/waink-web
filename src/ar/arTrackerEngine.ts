@@ -475,6 +475,13 @@ export class ArTrackerEngine {
     };
   }
 
+  updateCachedResult(updated: ScanFoundResponse): void {
+    this.sessionCache.updateBySlug(updated);
+    if (this.activeResult?.slug === updated.slug) {
+      this.activeResult = updated;
+    }
+  }
+
   resetSession(): void {
     this.sessionCache.clear();
     this.phase = "IDLE";

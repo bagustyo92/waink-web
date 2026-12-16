@@ -88,6 +88,7 @@ export type ScanResponse = ScanFoundResponse | ScanUnknownResponse;
 export interface ScanCarOptions {
   image: Blob;
   signal?: AbortSignal;
+  forceRefresh?: boolean;
 }
 
 export type ApiErrorCode =
@@ -116,6 +117,10 @@ export interface WainkApiClient {
   scanCar(
     idToken: string,
     options: ScanCarOptions,
+  ): Promise<ApiResult<ScanResponse>>;
+  refreshCar?(
+    idToken: string,
+    options: RefreshCarOptions,
   ): Promise<ApiResult<ScanResponse>>;
 }
 
@@ -206,4 +211,25 @@ export interface ArTrackerSnapshot {
   cars: TrackedCar[];
   activeCarId: string | null;
   activeResult: ScanFoundResponse | null;
+}
+
+// --- Ticket 04: Full Detail, Refresh & History ---
+
+export type AppView = "camera" | "detail" | "history";
+
+export interface RefreshCarOptions {
+  slug: string;
+  identity: CarIdentity;
+  signal?: AbortSignal;
+}
+
+export interface ScanHistoryEntry {
+  profile: CarProfile;
+  savedAt: string;
+}
+
+export interface ScanHistoryStore {
+  list(): ScanHistoryEntry[];
+  save(profile: CarProfile, savedAt?: string): ScanHistoryEntry[];
+  clear(): void;
 }

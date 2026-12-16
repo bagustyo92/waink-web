@@ -134,6 +134,14 @@ export class SessionScanCache {
     return bestMatch;
   }
 
+  updateBySlug(updated: ScanFoundResponse): void {
+    for (const [hash, existing] of this.entries.entries()) {
+      if (existing.slug === updated.slug) {
+        this.entries.set(hash, updated);
+      }
+    }
+  }
+
   clear(): void {
     this.entries.clear();
   }

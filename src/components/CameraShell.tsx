@@ -31,6 +31,9 @@ export interface CameraShellProps {
   onSelectArCar: (carId: string) => void;
   onVideoElementChange?: (videoElement: HTMLVideoElement | null) => void;
   onSignOut: () => void;
+  onOpenDetail?: () => void;
+  onOpenHistory?: () => void;
+  historyCount?: number;
 }
 
 function formatArStatusLine(
@@ -68,6 +71,9 @@ export function CameraShell({
   onSelectArCar,
   onVideoElementChange,
   onSignOut,
+  onOpenDetail,
+  onOpenHistory,
+  historyCount,
 }: CameraShellProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -186,21 +192,21 @@ export function CameraShell({
 
       {/* Top Minimal Status Strip */}
       <header className="relative z-10 flex items-center justify-between gap-2 px-3 pt-[max(14px,env(safe-area-inset-top))]">
-        <div className="flex items-center gap-2 rounded-[var(--r-hud)] bg-[var(--waink-hud-scrim)] px-2.5 py-1.5">
+        <div className="flex min-w-0 items-center gap-2 rounded-[var(--r-hud)] bg-[var(--waink-hud-scrim)] px-2.5 py-1.5">
           <span
             aria-hidden="true"
-            className={`h-2 w-2 rounded-full ${
+            className={`h-2 w-2 shrink-0 rounded-full ${
               arSnapshot.paused || arDetectorStatus === "fallback"
                 ? "bg-[var(--waink-amber)]"
                 : "bg-[var(--waink-green)]"
             }`}
           />
-          <span className="font-hud hud-text-legible text-[13px] font-bold tracking-[0.06em] uppercase">
+          <span className="font-hud hud-text-legible truncate text-[13px] font-bold tracking-[0.06em] uppercase">
             WAiNK LIVE
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <div className="rounded-[var(--r-hud)] bg-[var(--waink-hud-scrim)] px-2.5 py-1.5">
             <span
               className={`font-hud hud-text-legible text-[13px] font-bold tracking-[0.06em] uppercase ${
@@ -216,7 +222,7 @@ export function CameraShell({
           <button
             type="button"
             onClick={onSignOut}
-            className="font-hud min-h-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] px-3 text-[12px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
+            className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] px-2.5 text-[12px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
           >
             KELUAR
           </button>
@@ -243,10 +249,11 @@ export function CameraShell({
         )}
 
         {!isScanning && scanResult?.status === "FOUND" && (
-          <div className="pointer-events-auto w-full flex justify-center">
+          <div className="pointer-events-auto flex w-full justify-center">
             <WainkSummaryCard
               key={`${scanResult.slug}:${scanResult.updatedAt}`}
               result={scanResult}
+              onOpenDetail={onOpenDetail}
             />
           </div>
         )}
@@ -299,10 +306,10 @@ export function CameraShell({
         )}
       </div>
 
-      {/* Bottom Minimal Controls matching GTA 6 WAiNK wireframe (>= 44px targets) */}
-      <footer className="relative z-10 flex flex-col gap-2 px-4 pb-[max(16px,env(safe-area-inset-bottom))]">
-        <div className="grid grid-cols-3 items-center">
-          <div className="flex justify-start">
+      {/* Bottom Minimal Controls matching GTA 6 WAiNK wireframe (>= 44px targets, zero overflow at 360px) */}
+      <footer className="relative z-10 flex flex-col gap-2 px-3 pb-[max(16px,env(safe-area-inset-bottom))]">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             <input
               ref={fileInputRef}
               type="file"
@@ -311,16 +318,26 @@ export function CameraShell({
               onChange={handleFileChange}
               className="sr-only"
             />
+            {onOpenHistory && (
+              <button
+                type="button"
+                onClick={onOpenHistory}
+                className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] px-2.5 text-[12.5px] font-bold tracking-[0.05em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
+              >
+                HISTORY
+                {historyCount && historyCount > 0 ? ` (${historyCount})` : ""}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] px-4 text-[13px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
+              className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] px-2.5 text-[12.5px] font-bold tracking-[0.05em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
             >
               FOTO
             </button>
           </div>
 
-          <div className="flex justify-center">
+          <div className="flex shrink-0 justify-center">
             <button
               type="button"
               aria-label="Scan mobil"
@@ -331,12 +348,12 @@ export function CameraShell({
             </button>
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex shrink-0 justify-end">
             <button
               type="button"
               aria-pressed={arSnapshot.paused}
               onClick={onToggleArPause}
-              className={`font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border px-3.5 text-[13px] font-bold tracking-[0.06em] uppercase transition-colors ${
+              className={`font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border px-3 text-[12.5px] font-bold tracking-[0.05em] uppercase transition-colors ${
                 arSnapshot.paused
                   ? "border-[var(--waink-amber)] bg-[var(--waink-header-bg)] text-[var(--waink-amber)]"
                   : "border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
