@@ -28,6 +28,7 @@ Companion backend repository: **[`waink-api`](https://github.com/bagustyo92/wain
 - [Deploying to Vercel](#deploying-to-vercel)
 - [Privacy & Battery Hygiene](#privacy--battery-hygiene)
 - [Project Structure](#project-structure)
+- [Architecture & Diagrams](#architecture--diagrams)
 - [Documentation](#documentation)
 
 ---
@@ -260,6 +261,24 @@ waink-web/
 ├── CONTEXT.md                   # Shared domain language & project context
 └── DESIGN.md                    # Visual design system specification
 ```
+
+---
+
+## Architecture & Diagrams
+
+Visual overview of the full-stack architecture, scan pipeline, privacy boundaries, and security guardrails (see [Overview & Visual Direction](#overview--visual-direction) above for `05-waink-card-wireframe.svg`):
+
+### High-Level Architecture
+![WAiNK High-Level Architecture](./docs/diagrams/01-high-level-architecture.svg)
+
+### End-to-End Scan Sequence
+![WAiNK Scan Sequence](./docs/diagrams/02-scan-sequence.svg)
+
+### Data Flow, Hybrid Enrichment & UU PDP Privacy
+![WAiNK Data Flow & Privacy](./docs/diagrams/03-data-flow-privacy.svg)
+
+### Cross-Repo Auth, CORS & 3-Layer Rate Limiting
+![WAiNK Auth, CORS & Rate Limit](./docs/diagrams/04-auth-cors-ratelimit.svg)
 
 ---
 
