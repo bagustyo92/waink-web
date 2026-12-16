@@ -8,8 +8,8 @@ import { createMediaPipeCarDetector } from "./ar/carDetector";
 import { createBrowserImageProcessor } from "./capture/imageProcessor";
 import "./styles/tokens.css";
 
-const apiBaseUrl =
-  import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3001";
+// Default to same-origin "/api/*" proxy so HttpOnly 30-day session cookies work seamlessly on iOS PWA
+const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? "";
 const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? "";
 
 const authClient = createGoogleAuthClient(googleClientId);

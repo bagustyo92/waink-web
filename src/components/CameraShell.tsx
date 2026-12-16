@@ -37,6 +37,7 @@ export interface CameraShellProps {
   onSignOut: () => void;
   onOpenDetail?: () => void;
   onOpenHistory?: () => void;
+  onOpenSearch?: () => void;
   historyCount?: number;
 }
 
@@ -60,6 +61,22 @@ function formatArStatusLine(
   return "LIVE AR READY · POINT AT CAR";
 }
 
+function SearchIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 20 20"
+      className="h-4 w-4 shrink-0 fill-none stroke-current"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="9" cy="9" r="5.5" />
+      <path d="M13.2 13.2 17 17" />
+    </svg>
+  );
+}
+
 export function CameraShell({
   session,
   cameraClient,
@@ -78,9 +95,9 @@ export function CameraShell({
   onToggleArPause,
   onSelectArCar,
   onVideoElementChange,
-  onSignOut,
   onOpenDetail,
   onOpenHistory,
+  onOpenSearch,
   historyCount,
 }: CameraShellProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -199,9 +216,9 @@ export function CameraShell({
         onSelectCar={onSelectArCar}
       />
 
-      {/* Top Minimal Status Strip */}
-      <header className="relative z-10 flex items-center justify-between gap-2 px-3 pt-[max(14px,env(safe-area-inset-top))]">
-        <div className="flex min-w-0 items-center gap-2 rounded-[var(--r-hud)] bg-[var(--waink-hud-scrim)] px-2.5 py-1.5">
+      {/* Slim Anti-Slop Top HUD Strip (unobtrusive gradient scrim, zero heavy mismatched boxes) */}
+      <header className="relative z-10 flex items-center justify-between gap-2 bg-gradient-to-b from-black/60 via-black/25 to-transparent px-3.5 pt-[max(12px,env(safe-area-inset-top))] pb-3">
+        <div className="flex min-w-0 items-center gap-2 rounded-[var(--r-hud)] bg-black/45 px-2.5 py-1.5 backdrop-blur-[4px]">
           <span
             aria-hidden="true"
             className={`h-2 w-2 shrink-0 rounded-full ${
@@ -210,32 +227,34 @@ export function CameraShell({
                 : "bg-[var(--waink-green)]"
             }`}
           />
-          <span className="font-hud hud-text-legible truncate text-[13px] font-bold tracking-[0.06em] uppercase">
-            WAiNK LIVE
+          <span className="font-hud hud-text-legible text-[12.5px] font-bold tracking-[0.07em] uppercase text-[var(--waink-ink-primary)]">
+            WAiNK
+          </span>
+          <span aria-hidden="true" className="text-white/30">
+            ·
+          </span>
+          <span
+            className={`font-hud hud-text-legible tabular-nums text-[12.5px] font-bold tracking-[0.05em] uppercase ${
+              isExhausted
+                ? "text-[var(--waink-red)]"
+                : "text-[var(--waink-ink-label)]"
+            }`}
+          >
+            {session.quotaRemaining} / {session.dailyLimit} LEFT
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          <div className="rounded-[var(--r-hud)] bg-[var(--waink-hud-scrim)] px-2.5 py-1.5">
-            <span
-              className={`font-hud hud-text-legible text-[13px] font-bold tracking-[0.06em] uppercase ${
-                isExhausted
-                  ? "text-[var(--waink-red)]"
-                  : "text-[var(--waink-ink-label)]"
-              }`}
-            >
-              {session.quotaRemaining} / {session.dailyLimit} LEFT
-            </span>
-          </div>
-
+        {onOpenSearch && (
           <button
             type="button"
-            onClick={onSignOut}
-            className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] px-2.5 text-[12px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
+            onClick={onOpenSearch}
+            aria-label="Cari mobil manual"
+            className="font-hud inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[var(--r-btn)] border border-white/15 bg-black/45 px-3 text-[12px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-primary)] backdrop-blur-[4px] hover:bg-[var(--waink-header-bg)]"
           >
-            KELUAR
+            <SearchIcon />
+            <span>CARI</span>
           </button>
-        </div>
+        )}
       </header>
 
       {/* Center Overlay Slot: Manual Scanning Indicator / GTA 6 WAiNK Summary Card / Non-Intrusive UNKNOWN & Notices */}
@@ -368,10 +387,10 @@ export function CameraShell({
         )}
       </div>
 
-      {/* Bottom Minimal Controls matching GTA 6 WAiNK wireframe (>= 44px targets, zero overflow at 360px) */}
-      <footer className="relative z-10 flex flex-col gap-2 px-3 pb-[max(16px,env(safe-area-inset-bottom))]">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
+      {/* Symmetric 3-Column Bottom Controls — Shutter strictly dead-center (anti-slop mobile balance) */}
+      <footer className="relative z-10 flex flex-col gap-2 bg-gradient-to-t from-black/70 via-black/30 to-transparent px-3.5 pt-4 pb-[max(16px,env(safe-area-inset-bottom))]">
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+          <div className="flex min-w-0 items-center justify-start gap-1.5">
             <input
               ref={fileInputRef}
               type="file"
@@ -384,7 +403,7 @@ export function CameraShell({
               <button
                 type="button"
                 onClick={onOpenHistory}
-                className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] px-2.5 text-[12.5px] font-bold tracking-[0.05em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
+                className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-white/15 bg-black/50 px-2.5 text-[12px] font-bold tracking-[0.05em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
               >
                 HISTORY
                 {historyCount && historyCount > 0 ? ` (${historyCount})` : ""}
@@ -393,7 +412,7 @@ export function CameraShell({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] px-2.5 text-[12.5px] font-bold tracking-[0.05em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
+              className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-white/15 bg-black/50 px-2.5 text-[12px] font-bold tracking-[0.05em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
             >
               FOTO
             </button>
@@ -410,15 +429,15 @@ export function CameraShell({
             </button>
           </div>
 
-          <div className="flex shrink-0 justify-end">
+          <div className="flex min-w-0 items-center justify-end">
             <button
               type="button"
               aria-pressed={arSnapshot.paused}
               onClick={onToggleArPause}
-              className={`font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border px-3 text-[12.5px] font-bold tracking-[0.05em] uppercase transition-colors ${
+              className={`font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border px-3 text-[12px] font-bold tracking-[0.05em] uppercase transition-colors ${
                 arSnapshot.paused
                   ? "border-[var(--waink-amber)] bg-[var(--waink-header-bg)] text-[var(--waink-amber)]"
-                  : "border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
+                  : "border-white/15 bg-black/50 text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
               }`}
             >
               {arSnapshot.paused ? "RESUME" : "PAUSE"}

@@ -79,3 +79,50 @@ body,
 .hud-text-legible {
   text-shadow: var(--waink-text-legibility);
 }
+
+/* Simple 60fps GPU-only scanning animation (anti-slop: crisp HUD line, zero neon glow) */
+@keyframes waink-scanline-sweep {
+  0% {
+    transform: translateY(0%);
+    opacity: 0.25;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(100%);
+    opacity: 0.25;
+  }
+}
+
+@keyframes waink-bracket-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(0.97);
+    opacity: 1;
+  }
+}
+
+.waink-scanline-sweep {
+  animation: waink-scanline-sweep 1.35s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+.waink-bracket-breathe {
+  animation: waink-bracket-breathe 1.35s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waink-scanline-sweep,
+  .waink-bracket-breathe {
+    animation: none;
+  }
+}

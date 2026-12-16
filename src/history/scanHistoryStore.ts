@@ -1,8 +1,10 @@
 import { buildMarketplaceLinks } from "../links/marketplaceLinks";
 import type {
   CarProfile,
+  CarRating,
   FeatureItem,
   FeatureStatus,
+  OwnershipCost,
   PriceVariant,
   ScanHistoryEntry,
   ScanHistoryStore,
@@ -74,6 +76,69 @@ function sanitizeVariants(value: unknown): PriceVariant[] {
   return result;
 }
 
+function sanitizeRating(value: unknown): CarRating | undefined {
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const candidate = value as {
+    score?: unknown;
+    reviewCount?: unknown;
+    source?: unknown;
+    sourceLabel?: unknown;
+  };
+  const score = asSafeNumber(candidate.score, NaN);
+  if (!Number.isFinite(score) || score < 1 || score > 5) {
+    return undefined;
+  }
+  const source = candidate.source === "oto" ? "oto" : candidate.source === "ai" ? "ai" : null;
+  if (!source) {
+    return undefined;
+  }
+  const reviewCount =
+    typeof candidate.reviewCount === "number" &&
+    Number.isFinite(candidate.reviewCount) &&
+    candidate.reviewCount >= 0
+      ? Math.round(candidate.reviewCount)
+      : null;
+  const sourceLabel =
+    asSafeString(candidate.sourceLabel).trim() ||
+    (source === "oto" ? "Oto.com" : "Est. AI");
+  return {
+    score: Number(score.toFixed(1)),
+    reviewCount,
+    source,
+    sourceLabel,
+  };
+}
+
+function sanitizeOwnershipCost(value: unknown): OwnershipCost | undefined {
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const candidate = value as {
+    taxAnnualIdr?: unknown;
+    serviceAnnualIdr?: unknown;
+    fuelMonthlyIdr?: unknown;
+    notes?: unknown;
+  };
+  const taxAnnualIdr = asSafeString(candidate.taxAnnualIdr).trim();
+  const serviceAnnualIdr = asSafeString(candidate.serviceAnnualIdr).trim();
+  const fuelMonthlyIdr = asSafeString(candidate.fuelMonthlyIdr).trim();
+  if (!taxAnnualIdr || !serviceAnnualIdr || !fuelMonthlyIdr) {
+    return undefined;
+  }
+  const notes =
+    typeof candidate.notes === "string" && candidate.notes.trim().length > 0
+      ? candidate.notes.trim()
+      : null;
+  return {
+    taxAnnualIdr,
+    serviceAnnualIdr,
+    fuelMonthlyIdr,
+    notes,
+  };
+}
+
 /**
  * UU PDP Privacy Guard:
  * Explicitly picks ONLY text/numeric/boolean CarProfile fields.
@@ -118,6 +183,9 @@ export function sanitizeCarProfile(raw: unknown): CarProfile | null {
       ? candidate.features
       : undefined;
 
+  const rating = sanitizeRating(candidate.rating);
+  const ownershipCost = sanitizeOwnershipCost(candidate.ownershipCost);
+
   return {
     slug,
     identity,
@@ -143,9 +211,11 @@ export function sanitizeCarProfile(raw: unknown): CarProfile | null {
       comfort: sanitizeFeatureList(rawFeatures?.comfort),
       infotainment: sanitizeFeatureList(rawFeatures?.infotainment),
     },
+    ...(rating ? { rating } : {}),
+    ...(ownershipCost ? { ownershipCost } : {}),
     pros: asSafeStringArray(candidate.pros),
     cons: asSafeStringArray(candidate.cons),
-    quickLinks: buildMarketplaceLinks(identity),
+    quickLinks: buildMarketplaceLinks(identity, candidate.quickLinks),
     updatedAt: asSafeString(candidate.updatedAt),
   };
 }

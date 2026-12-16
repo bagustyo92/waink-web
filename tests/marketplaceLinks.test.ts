@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildMarketplaceLinks } from "../src/links/marketplaceLinks";
 
 describe("buildMarketplaceLinks seam", () => {
-  it("builds accurately encoded marketplace search URLs with rounded yearMid from a year range", () => {
+  it("builds accurately encoded marketplace search URLs and targeted Oto.com specs URL", () => {
     const links = buildMarketplaceLinks({
       make: "Mitsubishi",
       model: "Xpander Cross",
@@ -16,11 +16,11 @@ describe("buildMarketplaceLinks seam", () => {
       olx: "https://www.olx.co.id/items/q-mitsubishi-xpander-cross-2021",
       mobil123:
         "https://www.mobil123.com/mobil-dijual/indonesia?keyword=Mitsubishi%20Xpander%20Cross%202021",
-      oto: "https://www.oto.com/mobil-bekas?q=Mitsubishi%20Xpander%20Cross%202021",
+      oto: "https://www.oto.com/mobil-baru/mitsubishi/xpander-cross",
     });
   });
 
-  it("handles hyphenated models, special characters, en-dash ranges, and single years", () => {
+  it("handles hyphenated models, nickname stripping, en-dash ranges, and single years", () => {
     const crvLinks = buildMarketplaceLinks({
       make: "Honda",
       model: "CR-V Turbo",
@@ -36,9 +36,7 @@ describe("buildMarketplaceLinks seam", () => {
     expect(crvLinks.mobil123).toBe(
       "https://www.mobil123.com/mobil-dijual/indonesia?keyword=Honda%20CR-V%20Turbo%202020",
     );
-    expect(crvLinks.oto).toBe(
-      "https://www.oto.com/mobil-bekas?q=Honda%20CR-V%20Turbo%202020",
-    );
+    expect(crvLinks.oto).toBe("https://www.oto.com/mobil-baru/honda/cr-v");
 
     const singleYearLinks = buildMarketplaceLinks({
       make: "Hyundai",
@@ -52,6 +50,28 @@ describe("buildMarketplaceLinks seam", () => {
     expect(singleYearLinks.olx).toBe(
       "https://www.olx.co.id/items/q-hyundai-ioniq-5-2023",
     );
+  });
+
+  it("preserves server-verified Oto.com / Google site search URLs and rejects unsafe or legacy broken URLs", () => {
+    const verified = buildMarketplaceLinks(
+      { make: "Toyota", model: "Kijang Innova Reborn", yearRange: "2015-2022" },
+      { oto: "https://www.oto.com/mobil-baru/toyota/kijang-innova" },
+    );
+    expect(verified.oto).toBe(
+      "https://www.oto.com/mobil-baru/toyota/kijang-innova",
+    );
+
+    const legacyBroken = buildMarketplaceLinks(
+      { make: "Toyota", model: "Yaris", yearRange: "2014-2017" },
+      { oto: "https://www.oto.com/mobil-bekas?q=Toyota%20Yaris%202016" },
+    );
+    expect(legacyBroken.oto).toBe("https://www.oto.com/mobil-baru/toyota/yaris");
+
+    const unsafe = buildMarketplaceLinks(
+      { make: "Toyota", model: "Yaris", yearRange: "2014-2017" },
+      { oto: "javascript:alert(1)" },
+    );
+    expect(unsafe.oto).toBe("https://www.oto.com/mobil-baru/toyota/yaris");
   });
 
   it("omits year gracefully when yearRange is empty or invalid and slugifies accented/symbol characters for OLX", () => {
@@ -71,7 +91,7 @@ describe("buildMarketplaceLinks seam", () => {
       "https://www.mobil123.com/mobil-dijual/indonesia?keyword=Citro%C3%ABn%20C3%20Aircross%20%2F%20SUV%2B",
     );
     expect(links.oto).toBe(
-      "https://www.oto.com/mobil-bekas?q=Citro%C3%ABn%20C3%20Aircross%20%2F%20SUV%2B",
+      "https://www.oto.com/mobil-baru/citroen/c3-aircross-suv",
     );
   });
 });

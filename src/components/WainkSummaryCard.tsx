@@ -5,6 +5,7 @@ import {
   formatLaunchPriceRange,
   formatUsedPriceRange,
   formatYearEra,
+  StarRatingDisplay,
   StatusCircleBadge,
 } from "./carCardHelpers";
 
@@ -166,6 +167,11 @@ export function WainkSummaryCard({
             <h2 className="font-hud truncate text-[20px] leading-tight font-extrabold tracking-[0.04em] uppercase text-[var(--waink-ink-primary)]">
               {result.identity.model.toUpperCase()}
             </h2>
+            {result.rating && (
+              <div className="mt-0.5">
+                <StarRatingDisplay rating={result.rating} compact />
+              </div>
+            )}
           </div>
 
           <BrandWatermark make={result.identity.make} />

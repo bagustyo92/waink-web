@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 export interface AuthGateProps {
   isVerifying: boolean;
+  isRestoringSession?: boolean;
   errorMessage: string | null;
   showFallbackButton: boolean;
   onSignInClick: () => void;
@@ -39,6 +40,7 @@ function GoogleMark() {
 
 export function AuthGate({
   isVerifying,
+  isRestoringSession = false,
   errorMessage,
   showFallbackButton,
   onSignInClick,
@@ -51,6 +53,28 @@ export function AuthGate({
       onMountFallbackButton(fallbackRef.current);
     }
   }, [showFallbackButton, onMountFallbackButton]);
+
+  if (isRestoringSession) {
+    return (
+      <main
+        className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--waink-screen-bg)] px-6 py-8 text-[var(--waink-ink-primary)]"
+        data-testid="session-restoring"
+      >
+        <div className="flex flex-col items-center gap-4 text-center">
+          <img
+            src="/waink-logo.svg"
+            alt="WAiNK 6-petal app icon"
+            width={72}
+            height={72}
+            className="h-[72px] w-[72px] rounded-full"
+          />
+          <span className="font-hud text-[13px] font-bold tracking-[0.08em] uppercase text-[var(--waink-ink-brand)]">
+            MEMUAT SESI WAiNK...
+          </span>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main
@@ -133,7 +157,7 @@ export function AuthGate({
             STATELESS · UU PDP COMPLIANT
           </p>
           <p className="mt-1.5 text-[11.5px] leading-snug text-[var(--waink-ink-muted)]">
-            Login 1x di awal → langsung buka kamera.
+            Login 1x → sesi aman tersimpan 30 hari.
             <br />
             Foto dibuang dari RAM · Tanpa OCR pelat.
           </p>

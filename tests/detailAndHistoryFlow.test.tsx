@@ -367,7 +367,7 @@ describe("waink-web Full Detail View, Refresh Harga, Marketplace Links & History
     );
     expect(otoLink).toHaveAttribute(
       "href",
-      "https://www.oto.com/mobil-bekas?q=Mitsubishi%20Xpander%20Cross%202021",
+      "https://www.oto.com/mobil-baru/mitsubishi/xpander-cross",
     );
 
     for (const link of [fbLink, olxLink, m123Link, otoLink]) {
@@ -422,7 +422,10 @@ describe("waink-web Full Detail View, Refresh Harga, Marketplace Links & History
 
     const fetchSpy = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
-      if (url === "https://waink-api.vercel.app/api/session") {
+      if (
+        url === "https://waink-api.vercel.app/api/session" ||
+        url === "https://waink-api.vercel.app/api/auth/login"
+      ) {
         return new Response(
           JSON.stringify({
             authenticated: true,
@@ -436,7 +439,7 @@ describe("waink-web Full Detail View, Refresh Harga, Marketplace Links & History
 
       if (url === "https://waink-api.vercel.app/api/scan") {
         expect(init?.mode).toBe("cors");
-        expect(init?.credentials).toBe("omit");
+        expect(init?.credentials).toBe("include");
 
         // Initial multipart photo scan
         if (init?.body instanceof FormData) {

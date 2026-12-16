@@ -1,4 +1,4 @@
-import type { FeatureStatus } from "../types";
+import type { CarRating, FeatureStatus } from "../types";
 
 const ID_SHORT_MONTHS = [
   "Jan",
@@ -244,6 +244,54 @@ export function FeatureStatusBadge({ status }: { status: FeatureStatus }) {
       className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[var(--r-pill)] border border-[var(--waink-pill-border)] bg-[var(--waink-icon-bg)] text-[12px] leading-none font-bold text-[var(--waink-ink-muted)]"
     >
       ✕
+    </span>
+  );
+}
+
+function StarIcon({ filled }: { filled: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      className={`h-3 w-3 shrink-0 ${
+        filled ? "fill-[var(--waink-amber)]" : "fill-white/20"
+      }`}
+    >
+      <path d="M8 1.2l2.06 4.17 4.6.67-3.33 3.24.79 4.58L8 11.7l-4.12 2.16.79-4.58L1.34 6.04l4.6-.67L8 1.2z" />
+    </svg>
+  );
+}
+
+export function StarRatingDisplay({
+  rating,
+  compact = false,
+}: {
+  rating: CarRating;
+  compact?: boolean;
+}) {
+  const roundedStars = Math.round(rating.score);
+
+  return (
+    <span
+      data-testid={compact ? "car-rating-compact" : "car-rating-full"}
+      aria-label={`Rating ${rating.score.toFixed(1)} dari 5 (${rating.sourceLabel})`}
+      className="inline-flex flex-wrap items-center gap-1.5"
+    >
+      <span className="inline-flex items-center gap-0.5">
+        {[1, 2, 3, 4, 5].map((index) => (
+          <StarIcon key={index} filled={index <= roundedStars} />
+        ))}
+      </span>
+      <span className="font-hud tabular-nums text-[12.5px] font-extrabold tracking-[0.04em] text-[var(--waink-ink-primary)]">
+        {compact
+          ? rating.score.toFixed(1)
+          : `${rating.score.toFixed(1)} / 5`}
+      </span>
+      {!compact && (
+        <span className="text-[11px] font-medium text-[var(--waink-ink-brand)]">
+          · {rating.sourceLabel}
+        </span>
+      )}
     </span>
   );
 }

@@ -203,8 +203,9 @@ describe("waink-web Auth Gate & Session seam", () => {
     expect(screen.getByText("15 / 15 LEFT")).toBeInTheDocument();
     expect(screen.queryByTestId("auth-gate")).not.toBeInTheDocument();
 
-    // Signing out stops the camera and returns to Auth Gate
-    await user.click(screen.getByRole("button", { name: /keluar/i }));
+    // Signing out from History stops the camera and returns to Auth Gate
+    await user.click(screen.getByRole("button", { name: /^history/i }));
+    await user.click(screen.getByRole("button", { name: /keluar akun/i }));
 
     expect(deps.stopCamera).toHaveBeenCalledTimes(1);
     expect(deps.authClient.signOut).toHaveBeenCalledTimes(1);
@@ -478,7 +479,7 @@ describe("waink-web Auth Gate & Session seam", () => {
     expect(deps.stopCamera).toHaveBeenCalledTimes(1);
   });
 
-  it("sends Authorization Bearer token with credentials omit across origins via real WainkApiClient", async () => {
+  it("exchanges Google ID token for HttpOnly cookie session with X-WAiNK-Client header via real WainkApiClient", async () => {
     const user = userEvent.setup();
     const deps = createMockDependencies();
     const nowMs = Date.parse("2026-12-15T05:00:00Z");
@@ -487,12 +488,24 @@ describe("waink-web Auth Gate & Session seam", () => {
     const fetchSpy = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
       if (url === "https://waink-api.vercel.app/api/session") {
+        // Initial mount restore check -> not yet logged in
         expect(init?.method).toBe("GET");
+        expect(init?.credentials).toBe("include");
+        expect((init?.headers as Record<string, string>)["X-WAiNK-Client"]).toBe("1");
+        return new Response(JSON.stringify({ error: "UNAUTHORIZED" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+
+      if (url === "https://waink-api.vercel.app/api/auth/login") {
+        expect(init?.method).toBe("POST");
         expect(init?.mode).toBe("cors");
-        expect(init?.credentials).toBe("omit");
+        expect(init?.credentials).toBe("include");
         expect((init?.headers as Record<string, string>).Authorization).toBe(
           `Bearer ${idToken}`,
         );
+        expect((init?.headers as Record<string, string>)["X-WAiNK-Client"]).toBe("1");
         return new Response(
           JSON.stringify({
             authenticated: true,
@@ -507,10 +520,8 @@ describe("waink-web Auth Gate & Session seam", () => {
       if (url === "https://waink-api.vercel.app/api/scan") {
         expect(init?.method).toBe("POST");
         expect(init?.mode).toBe("cors");
-        expect(init?.credentials).toBe("omit");
-        expect((init?.headers as Record<string, string>).Authorization).toBe(
-          `Bearer ${idToken}`,
-        );
+        expect(init?.credentials).toBe("include");
+        expect((init?.headers as Record<string, string>)["X-WAiNK-Client"]).toBe("1");
         return new Response(JSON.stringify(MOCK_FOUND_SCAN), {
           status: 200,
           headers: { "Content-Type": "application/json" },
@@ -535,6 +546,10 @@ describe("waink-web Auth Gate & Session seam", () => {
       />,
     );
 
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-gate")).toBeInTheDocument();
+    });
+
     await act(async () => {
       deps.triggerCredential(idToken);
     });
@@ -549,6 +564,6 @@ describe("waink-web Auth Gate & Session seam", () => {
       expect(screen.getByText("14 / 15 LEFT")).toBeInTheDocument();
     });
 
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
 });

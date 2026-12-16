@@ -59,12 +59,28 @@ export interface QuickLinks {
   oto: string;
 }
 
+export interface CarRating {
+  score: number;
+  reviewCount: number | null;
+  source: "oto" | "ai";
+  sourceLabel: string;
+}
+
+export interface OwnershipCost {
+  taxAnnualIdr: string;
+  serviceAnnualIdr: string;
+  fuelMonthlyIdr: string;
+  notes?: string | null;
+}
+
 export interface CarProfile {
   slug: string;
   identity: CarIdentity;
   pricingIdr: PricingIdr;
   specs: CarSpecs;
   features: CarFeatures;
+  rating?: CarRating;
+  ownershipCost?: OwnershipCost;
   pros: string[];
   cons: string[];
   quickLinks: QuickLinks;
@@ -112,15 +128,33 @@ export type ApiResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: ApiError };
 
+export interface ManualSearchRequest {
+  make: string;
+  model: string;
+  generation: string;
+  yearStart: number;
+  yearEnd: number;
+  bodyType: string;
+  forceRefresh?: boolean;
+  signal?: AbortSignal;
+}
+
 export interface WainkApiClient {
   verifySession(idToken: string): Promise<ApiResult<SessionInfo>>;
+  restoreSession?(): Promise<ApiResult<SessionInfo>>;
+  loginWithGoogle?(idToken: string): Promise<ApiResult<SessionInfo>>;
+  logout?(): Promise<ApiResult<{ ok: true }>>;
   scanCar(
-    idToken: string,
+    idToken: string | null,
     options: ScanCarOptions,
   ): Promise<ApiResult<ScanResponse>>;
   refreshCar?(
-    idToken: string,
+    idToken: string | null,
     options: RefreshCarOptions,
+  ): Promise<ApiResult<ScanResponse>>;
+  searchCar?(
+    idToken: string | null,
+    options: ManualSearchRequest,
   ): Promise<ApiResult<ScanResponse>>;
 }
 

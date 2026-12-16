@@ -4,6 +4,7 @@ import {
   formatUpdatedAtId,
   formatUsedPriceRange,
   formatYearRangeDisplay,
+  StarRatingDisplay,
   StatusCircleBadge,
 } from "./carCardHelpers";
 
@@ -12,6 +13,8 @@ export interface ScanHistoryViewProps {
   onBackToCamera: () => void;
   onSelectEntry: (profile: CarProfile) => void;
   onClearHistory: () => void;
+  onOpenSearch?: () => void;
+  onSignOut?: () => void;
 }
 
 export function ScanHistoryView({
@@ -19,6 +22,8 @@ export function ScanHistoryView({
   onBackToCamera,
   onSelectEntry,
   onClearHistory,
+  onOpenSearch,
+  onSignOut,
 }: ScanHistoryViewProps) {
   return (
     <main
@@ -36,14 +41,26 @@ export function ScanHistoryView({
             ← CAMERA
           </button>
 
-          <button
-            type="button"
-            onClick={onClearHistory}
-            disabled={entries.length === 0}
-            className="font-hud inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 text-[13px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-panel-bg)] disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            CLEAR HISTORY
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onOpenSearch && (
+              <button
+                type="button"
+                onClick={onOpenSearch}
+                className="font-hud inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3 text-[12.5px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-primary)] hover:bg-[var(--waink-panel-bg)]"
+              >
+                CARI
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onClearHistory}
+              disabled={entries.length === 0}
+              className="font-hud inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3 text-[12.5px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-panel-bg)] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              CLEAR HISTORY
+            </button>
+          </div>
         </div>
       </header>
 
@@ -71,8 +88,8 @@ export function ScanHistoryView({
               BELUM ADA RIWAYAT SCAN
             </p>
             <p className="mt-1.5 text-[12.5px] text-[var(--waink-ink-muted)]">
-              Kembali ke kamera dan scan mobil untuk menyimpan ringkasan teks di
-              perangkat ini.
+              Kembali ke kamera atau gunakan Cari Manual untuk melihat harga dan
+              spek mobil.
             </p>
           </div>
         ) : (
@@ -96,6 +113,11 @@ export function ScanHistoryView({
                         <p className="font-hud truncate text-[18px] leading-tight font-extrabold tracking-[0.04em] uppercase text-[var(--waink-ink-primary)]">
                           {profile.identity.model.toUpperCase()}
                         </p>
+                        {profile.rating && (
+                          <div className="mt-0.5">
+                            <StarRatingDisplay rating={profile.rating} compact />
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2 pt-0.5">
@@ -121,6 +143,19 @@ export function ScanHistoryView({
               );
             })}
           </ul>
+        )}
+
+        {/* Account Sign-Out safely placed inside History (freeing Camera HUD) */}
+        {onSignOut && (
+          <section className="mt-2 border-t border-[var(--waink-border-subtle)] pt-3">
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="font-hud inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-4 text-[13px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-muted)] hover:border-[var(--waink-red)] hover:text-[var(--waink-ink-primary)]"
+            >
+              KELUAR AKUN
+            </button>
+          </section>
         )}
       </div>
     </main>

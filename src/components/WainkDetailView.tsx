@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { buildMarketplaceLinks } from "../links/marketplaceLinks";
 import type { CarProfile, FeatureItem } from "../types";
 import {
@@ -7,8 +8,10 @@ import {
   formatUpdatedAtId,
   formatUsedPriceRange,
   formatYearRangeDisplay,
+  StarRatingDisplay,
   StatusCircleBadge,
 } from "./carCardHelpers";
+import { StoryShareModal } from "./StoryShareModal";
 
 export interface DetailFeedback {
   tone: "warning" | "error" | "success";
@@ -17,6 +20,7 @@ export interface DetailFeedback {
 
 export interface WainkDetailViewProps {
   profile: CarProfile;
+  capturedPhotoUrl?: string | null;
   onBackToCamera: () => void;
   onRefresh: () => void;
   isRefreshing?: boolean;
@@ -108,12 +112,16 @@ function FeatureGroupSection({
 
 export function WainkDetailView({
   profile,
+  capturedPhotoUrl = null,
   onBackToCamera,
   onRefresh,
   isRefreshing = false,
   refreshFeedback = null,
 }: WainkDetailViewProps) {
-  const links = buildMarketplaceLinks(profile.identity);
+  const [otherInfoExpanded, setOtherInfoExpanded] = useState(false);
+  const [isStoryOpen, setIsStoryOpen] = useState(false);
+
+  const links = buildMarketplaceLinks(profile.identity, profile.quickLinks);
   const pros = profile.pros.slice(0, 2);
   const cons = profile.cons.slice(0, 2);
   const yearDisplay = formatYearRangeDisplay(profile.identity.yearRange);
@@ -156,14 +164,24 @@ export function WainkDetailView({
             ← CAMERA
           </button>
 
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={isRefreshing}
-            className="font-hud inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 text-[13px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-panel-bg)] disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {isRefreshing ? "REFRESHING..." : "↻ REFRESH"}
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setIsStoryOpen(true)}
+              className="font-hud inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-[var(--r-btn)] bg-[var(--waink-ink-primary)] px-3 text-[12.5px] font-extrabold tracking-[0.06em] uppercase text-[var(--waink-screen-bg)] hover:opacity-90"
+            >
+              SHARE STORY
+            </button>
+
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={isRefreshing}
+              className="font-hud inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3 text-[12.5px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-panel-bg)] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isRefreshing ? "REFRESHING..." : "↻ REFRESH"}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -184,7 +202,7 @@ export function WainkDetailView({
           </div>
         )}
 
-        {/* Solid WAiNK Header Block (#24262E + Monochrome Brand Watermark) */}
+        {/* Solid WAiNK Header Block (#24262E + Visual Stars + Monochrome Brand Watermark) */}
         <section
           aria-label="Identitas mobil"
           className="flex items-center justify-between gap-3 rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 py-3"
@@ -196,6 +214,11 @@ export function WainkDetailView({
             <h1 className="font-hud mt-0.5 break-words text-[24px] leading-tight font-extrabold tracking-[0.04em] uppercase text-[var(--waink-ink-primary)]">
               {profile.identity.model.toUpperCase()}
             </h1>
+            {profile.rating && (
+              <div className="mt-1.5">
+                <StarRatingDisplay rating={profile.rating} />
+              </div>
+            )}
           </div>
           <BrandWatermark make={profile.identity.make} />
         </section>
@@ -338,6 +361,61 @@ export function WainkDetailView({
           </section>
         )}
 
+        {/* OTHER INFO (Preview 1 Row + Show More so it's noticeable without clutter) */}
+        {profile.ownershipCost && (
+          <section
+            data-testid="other-info-section"
+            aria-label="Other info"
+            className="overflow-hidden rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-panel-bg)]"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 py-2">
+              <h2 className="font-hud text-[12px] font-bold tracking-[0.08em] uppercase text-[var(--waink-ink-brand)]">
+                OTHER INFO · RUNNING COST
+              </h2>
+              <span className="font-mono-code text-[10.5px] uppercase text-[var(--waink-ink-muted)]">
+                EST. ID
+              </span>
+            </div>
+
+            {/* Always-visible 1st preview row so user notices immediately */}
+            <DetailRow
+              label="PAJAK PKB / THN"
+              value={profile.ownershipCost.taxAnnualIdr}
+              hasDivider={otherInfoExpanded}
+            />
+
+            {otherInfoExpanded && (
+              <>
+                <DetailRow
+                  label="SERVIS RUTIN / THN"
+                  value={profile.ownershipCost.serviceAnnualIdr}
+                />
+                <DetailRow
+                  label="EST. BBM / BLN"
+                  value={profile.ownershipCost.fuelMonthlyIdr}
+                  hasDivider={Boolean(profile.ownershipCost.notes)}
+                />
+                {profile.ownershipCost.notes && (
+                  <p className="m-0 px-3.5 py-2 text-[12px] leading-snug text-[var(--waink-ink-muted)]">
+                    {profile.ownershipCost.notes}
+                  </p>
+                )}
+              </>
+            )}
+
+            <button
+              type="button"
+              aria-expanded={otherInfoExpanded}
+              onClick={() => setOtherInfoExpanded((prev) => !prev)}
+              className="font-hud flex min-h-[44px] w-full cursor-pointer items-center justify-center border-t border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3 text-[12px] font-bold tracking-[0.07em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-panel-bg)]"
+            >
+              {otherInfoExpanded
+                ? "SHOW LESS ▴"
+                : "SHOW MORE (SERVIS & BBM) ▾"}
+            </button>
+          </section>
+        )}
+
         {/* 1-TAP MARKETPLACE DEEP-LINKS (>= 44px touch targets) */}
         <section aria-label="Marketplace links" className="flex flex-col gap-2">
           <h2 className="font-hud px-0.5 text-[12px] font-bold tracking-[0.08em] uppercase text-[var(--waink-ink-brand)]">
@@ -391,6 +469,14 @@ export function WainkDetailView({
           </p>
         </footer>
       </div>
+
+      {isStoryOpen && (
+        <StoryShareModal
+          profile={profile}
+          capturedPhotoUrl={capturedPhotoUrl}
+          onClose={() => setIsStoryOpen(false)}
+        />
+      )}
     </main>
   );
 }

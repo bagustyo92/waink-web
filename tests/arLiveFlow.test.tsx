@@ -261,7 +261,7 @@ describe("Live AR Multi-Car Hover Engine E2E seam", () => {
 
     expect(screen.getAllByTestId("ar-active-reticle")).toHaveLength(1);
     expect(screen.getAllByTestId("ar-secondary-car")).toHaveLength(3);
-    expect(screen.getAllByText("TAP TO SCAN")).toHaveLength(3);
+    expect(screen.getAllByText("+ TAP")).toHaveLength(3);
     expect(screen.getByTestId("ar-status-line")).toHaveTextContent(
       "4 CARS DETECTED · 1 ACTIVE FOCUS",
     );

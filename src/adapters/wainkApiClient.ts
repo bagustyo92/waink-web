@@ -1,6 +1,7 @@
 import type {
   ApiError,
   ApiResult,
+  ManualSearchRequest,
   RefreshCarOptions,
   ScanCarOptions,
   ScanResponse,
@@ -9,7 +10,7 @@ import type {
 } from "../types";
 
 export interface WainkApiClientOptions {
-  baseUrl: string;
+  baseUrl?: string;
   fetchFn?: typeof fetch;
 }
 
@@ -20,7 +21,10 @@ interface ErrorPayload {
   scope?: "user" | "global";
 }
 
-function normalizeBaseUrl(raw: string): string {
+function normalizeBaseUrl(raw?: string): string {
+  if (!raw) {
+    return "";
+  }
   return raw.trim().replace(/\/+$/, "");
 }
 
@@ -61,7 +65,7 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
     return {
       code: "INVALID_REQUEST",
       status: 400,
-      message: payload.message ?? "Permintaan gambar tidak valid.",
+      message: payload.message ?? "Permintaan tidak valid.",
     };
   }
   if (res.status === 429) {
@@ -80,8 +84,22 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
   };
 }
 
+function buildAuthHeaders(
+  idToken: string | null,
+  extra?: Record<string, string>,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    "X-WAiNK-Client": "1",
+    ...extra,
+  };
+  if (idToken) {
+    headers.Authorization = `Bearer ${idToken}`;
+  }
+  return headers;
+}
+
 export function createWainkApiClient(
-  options: WainkApiClientOptions,
+  options: WainkApiClientOptions = {},
 ): WainkApiClient {
   const baseUrl = normalizeBaseUrl(options.baseUrl);
   const fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
@@ -92,8 +110,8 @@ export function createWainkApiClient(
   ): Promise<ApiResult<T>> {
     try {
       const res = await fetchFn(`${baseUrl}${path}`, {
-        mode: "cors",
-        credentials: "omit",
+        mode: baseUrl ? "cors" : "same-origin",
+        credentials: "include",
         ...init,
       });
 
@@ -116,17 +134,40 @@ export function createWainkApiClient(
   }
 
   return {
-    verifySession(idToken: string): Promise<ApiResult<SessionInfo>> {
+    restoreSession(): Promise<ApiResult<SessionInfo>> {
       return executeRequest<SessionInfo>("/api/session", {
         method: "GET",
         headers: {
-          Authorization: `Bearer ${idToken}`,
+          "X-WAiNK-Client": "1",
         },
       });
     },
 
+    loginWithGoogle(idToken: string): Promise<ApiResult<SessionInfo>> {
+      return executeRequest<SessionInfo>("/api/auth/login", {
+        method: "POST",
+        headers: buildAuthHeaders(idToken),
+      });
+    },
+
+    logout(): Promise<ApiResult<{ ok: true }>> {
+      return executeRequest<{ ok: true }>("/api/auth/logout", {
+        method: "POST",
+        headers: {
+          "X-WAiNK-Client": "1",
+        },
+      });
+    },
+
+    verifySession(idToken: string): Promise<ApiResult<SessionInfo>> {
+      return executeRequest<SessionInfo>("/api/session", {
+        method: "GET",
+        headers: buildAuthHeaders(idToken),
+      });
+    },
+
     scanCar(
-      idToken: string,
+      idToken: string | null,
       scanOptions: ScanCarOptions,
     ): Promise<ApiResult<ScanResponse>> {
       const formData = new FormData();
@@ -137,30 +178,49 @@ export function createWainkApiClient(
 
       return executeRequest<ScanResponse>("/api/scan", {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
+        headers: buildAuthHeaders(idToken),
         body: formData,
         signal: scanOptions.signal,
       });
     },
 
     refreshCar(
-      idToken: string,
+      idToken: string | null,
       refreshOptions: RefreshCarOptions,
     ): Promise<ApiResult<ScanResponse>> {
       return executeRequest<ScanResponse>("/api/scan", {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${idToken}`,
+        headers: buildAuthHeaders(idToken, {
           "Content-Type": "application/json",
-        },
+        }),
         body: JSON.stringify({
           slug: refreshOptions.slug,
           identity: refreshOptions.identity,
           forceRefresh: true,
         }),
         signal: refreshOptions.signal,
+      });
+    },
+
+    searchCar(
+      idToken: string | null,
+      searchOptions: ManualSearchRequest,
+    ): Promise<ApiResult<ScanResponse>> {
+      return executeRequest<ScanResponse>("/api/search", {
+        method: "POST",
+        headers: buildAuthHeaders(idToken, {
+          "Content-Type": "application/json",
+        }),
+        body: JSON.stringify({
+          make: searchOptions.make,
+          model: searchOptions.model,
+          generation: searchOptions.generation,
+          yearStart: searchOptions.yearStart,
+          yearEnd: searchOptions.yearEnd,
+          bodyType: searchOptions.bodyType,
+          forceRefresh: Boolean(searchOptions.forceRefresh),
+        }),
+        signal: searchOptions.signal,
       });
     },
   };

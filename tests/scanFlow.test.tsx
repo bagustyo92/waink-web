@@ -323,7 +323,10 @@ describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
 
     const fetchSpy = vi.fn<typeof fetch>((input, init) => {
       const url = String(input);
-      if (url === "https://waink-api.vercel.app/api/session") {
+      if (
+        url === "https://waink-api.vercel.app/api/session" ||
+        url === "https://waink-api.vercel.app/api/auth/login"
+      ) {
         return Promise.resolve(
           new Response(
             JSON.stringify({
@@ -340,7 +343,7 @@ describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
       if (url === "https://waink-api.vercel.app/api/scan") {
         expect(init?.method).toBe("POST");
         expect(init?.mode).toBe("cors");
-        expect(init?.credentials).toBe("omit");
+        expect(init?.credentials).toBe("include");
         expect(init?.body).toBeInstanceOf(FormData);
         const bodyForm = init?.body as FormData;
         expect(bodyForm.get("image")).toBeInstanceOf(Blob);
@@ -399,7 +402,7 @@ describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
     const user = userEvent.setup();
     const fetchSpy = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
-      if (url.endsWith("/api/session")) {
+      if (url.endsWith("/api/session") || url.endsWith("/api/auth/login")) {
         return new Response(
           JSON.stringify({
             authenticated: true,
@@ -476,7 +479,8 @@ describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
       expect(screen.getByTestId("scanning-indicator")).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole("button", { name: /keluar/i }));
+    await user.click(screen.getByRole("button", { name: /^history/i }));
+    await user.click(screen.getByRole("button", { name: /keluar akun/i }));
     expect(capturedSignal?.aborted).toBe(true);
     expect(screen.getByTestId("auth-gate")).toBeInTheDocument();
 

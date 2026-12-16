@@ -16,6 +16,7 @@ import { parseJwtExpMs } from "./auth/jwtExp";
 import { createBrowserImageProcessor } from "./capture/imageProcessor";
 import { AuthGate } from "./components/AuthGate";
 import { CameraShell } from "./components/CameraShell";
+import { ManualSearchModal } from "./components/ManualSearchModal";
 import { ScanHistoryView } from "./components/ScanHistoryView";
 import {
   type DetailFeedback,
@@ -33,6 +34,7 @@ import type {
   CarProfile,
   GoogleAuthClient,
   ImageProcessor,
+  ManualSearchRequest,
   NormalizedBox,
   PromptUnavailableReason,
   RawCarDetection,
@@ -43,7 +45,7 @@ import type {
   WainkApiClient,
 } from "./types";
 
-const SILENT_REFRESH_BUFFER_MS = 5 * 60 * 1000; // Refresh 5 minutes before 1-hour expiry
+const SILENT_REFRESH_BUFFER_MS = 5 * 60 * 1000; // Refresh 5 minutes before 1-hour expiry (Bearer fallback)
 
 const INITIAL_AR_SNAPSHOT: ArTrackerSnapshot = {
   phase: "IDLE",
@@ -66,6 +68,7 @@ export interface AppProps {
 interface ExecuteScanParams {
   origin: "manual" | "auto";
   prepareImage: () => Promise<Blob>;
+  prepareStoryFrame?: () => Promise<Blob | null>;
   arTargetId?: string;
   arHash?: string | null;
 }
@@ -85,13 +88,13 @@ function isRetryableApiError(error: ApiError): boolean {
 function formatApiErrorMessage(error: ApiError, dailyLimit?: number): string {
   switch (error.code) {
     case "UNAUTHORIZED":
-      return "Sesi Google tidak valid atau habis. Masuk ulang dengan Google.";
+      return "Sesi WAiNK tidak valid atau habis. Masuk ulang dengan Google.";
     case "FORBIDDEN_EMAIL":
       return "Akun Google ini belum masuk daftar akses WAiNK.";
     case "PAYLOAD_TOO_LARGE":
       return error.message || "Ukuran gambar terlalu besar (maksimal 1.5 MB).";
     case "INVALID_REQUEST":
-      return error.message || "Gambar tidak dapat diproses. Coba ambil ulang.";
+      return error.message || "Permintaan tidak dapat diproses. Coba ulang.";
     case "RATE_LIMIT_EXCEEDED": {
       const resetNote = error.resetAt
         ? ` Reset pukul 00:00 WIB (${error.resetAt}).`
@@ -138,6 +141,10 @@ export function App({
   );
 
   const [idToken, setIdToken] = useState<string | null>(null);
+  const [usesCookieSession, setUsesCookieSession] = useState(false);
+  const [isRestoringSession, setIsRestoringSession] = useState(() =>
+    Boolean(apiClient.restoreSession),
+  );
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -167,6 +174,18 @@ export function App({
     null,
   );
 
+  // Manual Search modal state
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isManualSearching, setIsManualSearching] = useState(false);
+  const [manualSearchError, setManualSearchError] = useState<string | null>(
+    null,
+  );
+
+  // Ephemeral RAM-only photo URL for IG Story card (strictly revoked on exit/new scan — UU PDP)
+  const [capturedPhotoUrl, setCapturedPhotoUrl] = useState<string | null>(null);
+  const lastCapturedBlobRef = useRef<Blob | null>(null);
+  const activePhotoUrlRef = useRef<string | null>(null);
+
   const activeSessionRef = useRef<SessionInfo | null>(null);
   activeSessionRef.current = session;
 
@@ -181,10 +200,45 @@ export function App({
   const scanAbortRef = useRef<AbortController | null>(null);
   const inFlightOriginRef = useRef<"manual" | "auto" | null>(null);
   const refreshAbortRef = useRef<AbortController | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
   const lastResultOriginRef = useRef<"manual" | "auto" | null>(null);
   const lastFailedScanRef = useRef<ExecuteScanParams | null>(null);
   const videoElementRef = useRef<HTMLVideoElement | null>(null);
   const arEngineRef = useRef(new ArTrackerEngine());
+
+  const revokeCapturedPhotoUrl = useCallback(() => {
+    if (
+      activePhotoUrlRef.current &&
+      typeof URL !== "undefined" &&
+      typeof URL.revokeObjectURL === "function"
+    ) {
+      URL.revokeObjectURL(activePhotoUrlRef.current);
+    }
+    activePhotoUrlRef.current = null;
+    setCapturedPhotoUrl(null);
+  }, []);
+
+  const setEphemeralDetailPhoto = useCallback((blob: Blob | null) => {
+    if (
+      activePhotoUrlRef.current &&
+      typeof URL !== "undefined" &&
+      typeof URL.revokeObjectURL === "function"
+    ) {
+      URL.revokeObjectURL(activePhotoUrlRef.current);
+    }
+    activePhotoUrlRef.current = null;
+    if (
+      !blob ||
+      typeof URL === "undefined" ||
+      typeof URL.createObjectURL !== "function"
+    ) {
+      setCapturedPhotoUrl(null);
+      return;
+    }
+    const nextUrl = URL.createObjectURL(blob);
+    activePhotoUrlRef.current = nextUrl;
+    setCapturedPhotoUrl(nextUrl);
+  }, []);
 
   const cancelInFlightScan = useCallback(() => {
     scanSequenceRef.current += 1;
@@ -199,17 +253,29 @@ export function App({
     refreshAbortRef.current = null;
   }, []);
 
+  const cancelInFlightSearch = useCallback(() => {
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = null;
+    setIsManualSearching(false);
+  }, []);
+
   const resetToAuthGate = useCallback(
     (message: string | null) => {
       sessionGenerationRef.current += 1;
       cancelInFlightScan();
       cancelInFlightRefresh();
+      cancelInFlightSearch();
       arEngineRef.current.resetSession();
       lastResultOriginRef.current = null;
+      lastCapturedBlobRef.current = null;
+      revokeCapturedPhotoUrl();
       setArSnapshot(arEngineRef.current.getSnapshot());
       setArDetectorStatus("loading");
       setIsRefreshing(false);
+      setIsSearchOpen(false);
+      setManualSearchError(null);
       setIdToken(null);
+      setUsesCookieSession(false);
       setSession(null);
       setScanResult(null);
       setSelectedProfile(null);
@@ -220,8 +286,46 @@ export function App({
       setRefreshFeedback(null);
       setAuthError(message);
     },
-    [cancelInFlightRefresh, cancelInFlightScan],
+    [
+      cancelInFlightRefresh,
+      cancelInFlightScan,
+      cancelInFlightSearch,
+      revokeCapturedPhotoUrl,
+    ],
   );
+
+  // Restore 30-day HttpOnly cookie session automatically on app mount
+  useEffect(() => {
+    if (!apiClient.restoreSession) {
+      setIsRestoringSession(false);
+      return;
+    }
+
+    let cancelled = false;
+    apiClient
+      .restoreSession()
+      .then((result) => {
+        if (cancelled) {
+          return;
+        }
+        setIsRestoringSession(false);
+        if (result.ok) {
+          setUsesCookieSession(true);
+          setSession(result.data);
+          setAuthError(null);
+          setShowFallbackButton(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setIsRestoringSession(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [apiClient]);
 
   useEffect(() => {
     setHistoryEntries(resolvedHistoryStore.list());
@@ -245,8 +349,16 @@ export function App({
     () => () => {
       cancelInFlightScan();
       cancelInFlightRefresh();
+      cancelInFlightSearch();
+      lastCapturedBlobRef.current = null;
+      revokeCapturedPhotoUrl();
     },
-    [cancelInFlightRefresh, cancelInFlightScan],
+    [
+      cancelInFlightRefresh,
+      cancelInFlightScan,
+      cancelInFlightSearch,
+      revokeCapturedPhotoUrl,
+    ],
   );
 
   const verifyCredential = useCallback(
@@ -257,7 +369,11 @@ export function App({
       }
       setAuthError(null);
 
-      const result = await apiClient.verifySession(credential);
+      // Prefer cookie-minting loginWithGoogle; fallback to verifySession for legacy/test clients
+      const usedCookieEndpoint = Boolean(apiClient.loginWithGoogle);
+      const result = apiClient.loginWithGoogle
+        ? await apiClient.loginWithGoogle(credential)
+        : await apiClient.verifySession(credential);
 
       setIsVerifying(false);
 
@@ -272,7 +388,13 @@ export function App({
         return;
       }
 
-      setIdToken(credential);
+      if (usedCookieEndpoint) {
+        setUsesCookieSession(true);
+        setIdToken(null);
+      } else {
+        setUsesCookieSession(false);
+        setIdToken(credential);
+      }
       setSession(result.data);
       setShowFallbackButton(false);
       setShellNotice(null);
@@ -305,9 +427,9 @@ export function App({
     };
   }, [authClient, verifyCredential]);
 
-  // Proactive silent token refresh before 1-hour expiry + hard expiry eviction
+  // Proactive silent token refresh ONLY when operating in legacy 1-hour Bearer-only mode
   useEffect(() => {
-    if (!idToken) {
+    if (!idToken || usesCookieSession) {
       return;
     }
 
@@ -347,7 +469,7 @@ export function App({
       window.clearTimeout(expiryTimerId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [authClient, idToken, resetToAuthGate]);
+  }, [authClient, idToken, usesCookieSession, resetToAuthGate]);
 
   const handleSignInClick = useCallback(() => {
     setAuthError(null);
@@ -368,16 +490,23 @@ export function App({
   );
 
   const handleSignOut = useCallback(() => {
+    void apiClient.logout?.();
     authClient.signOut();
     resetToAuthGate(null);
-  }, [authClient, resetToAuthGate]);
+  }, [apiClient, authClient, resetToAuthGate]);
 
   const executeScan = useCallback(
-    async ({ origin, prepareImage, arTargetId, arHash }: ExecuteScanParams) => {
-      const token = idTokenRef.current;
-      if (!token) {
+    async ({
+      origin,
+      prepareImage,
+      prepareStoryFrame,
+      arTargetId,
+      arHash,
+    }: ExecuteScanParams) => {
+      if (!activeSessionRef.current) {
         return;
       }
+      const token = idTokenRef.current;
 
       // Strict concurrency = 1: abort any previous in-flight scan immediately
       scanAbortRef.current?.abort();
@@ -398,8 +527,12 @@ export function App({
       lastFailedScanRef.current = null;
 
       let compressedBlob: Blob;
+      let storyBlob: Blob | null = null;
       try {
         compressedBlob = await prepareImage();
+        if (prepareStoryFrame) {
+          storyBlob = await prepareStoryFrame().catch(() => null);
+        }
       } catch (err) {
         if (
           controller.signal.aborted ||
@@ -473,6 +606,7 @@ export function App({
           lastFailedScanRef.current = {
             origin: "manual",
             prepareImage,
+            prepareStoryFrame,
           };
         }
         setShellNoticeCanRetry(canRetry);
@@ -497,6 +631,8 @@ export function App({
       );
 
       if (result.data.status === "FOUND") {
+        // Keep RAM-only snapshot ready for optional IG Story share (never persisted to storage)
+        lastCapturedBlobRef.current = storyBlob ?? compressedBlob;
         const savedAt = new Date(clockRef.current()).toISOString();
         setHistoryEntries(resolvedHistoryStore.save(result.data, savedAt));
       }
@@ -581,6 +717,8 @@ export function App({
                   request.box,
                 )
               : resolvedImageProcessor.captureFromVideo(videoEl),
+          prepareStoryFrame: () =>
+            resolvedImageProcessor.captureFromVideo(videoEl),
         });
         return;
       }
@@ -649,11 +787,12 @@ export function App({
     };
   }, [isAuthenticated, resolvedCarDetector]);
 
-  // Throttled 10-15 fps detection loop — runs ONLY while camera view is active (pauses in detail/history)
+  // Throttled 10-15 fps detection loop — runs ONLY while camera view is active & search modal is closed
   useEffect(() => {
     if (
       !isAuthenticated ||
       activeView !== "camera" ||
+      isSearchOpen ||
       arDetectorStatus !== "ready"
     ) {
       return;
@@ -705,7 +844,13 @@ export function App({
         window.clearTimeout(timerId);
       }
     };
-  }, [isAuthenticated, activeView, arDetectorStatus, resolvedCarDetector]);
+  }, [
+    isAuthenticated,
+    activeView,
+    isSearchOpen,
+    arDetectorStatus,
+    resolvedCarDetector,
+  ]);
 
   const handleVideoElementChange = useCallback(
     (videoEl: HTMLVideoElement | null) => {
@@ -785,24 +930,140 @@ export function App({
     cancelInFlightScan();
     const suspended = arEngineRef.current.suspendView();
     setArSnapshot(suspended.snapshot);
+    setEphemeralDetailPhoto(lastCapturedBlobRef.current);
     setSelectedProfile(scanResult);
     setRefreshFeedback(null);
     setActiveView("detail");
-  }, [cancelInFlightScan, scanResult]);
+  }, [cancelInFlightScan, scanResult, setEphemeralDetailPhoto]);
 
   const handleOpenHistory = useCallback(() => {
     cancelInFlightScan();
     const suspended = arEngineRef.current.suspendView();
     setArSnapshot(suspended.snapshot);
+    revokeCapturedPhotoUrl();
     setHistoryEntries(resolvedHistoryStore.list());
     setActiveView("history");
-  }, [cancelInFlightScan, resolvedHistoryStore]);
+  }, [cancelInFlightScan, resolvedHistoryStore, revokeCapturedPhotoUrl]);
 
-  const handleSelectHistoryEntry = useCallback((profile: CarProfile) => {
-    setSelectedProfile(profile);
-    setRefreshFeedback(null);
-    setActiveView("detail");
+  const handleOpenSearch = useCallback(() => {
+    setManualSearchError(null);
+    setIsSearchOpen(true);
   }, []);
+
+  const handleCloseSearch = useCallback(() => {
+    cancelInFlightSearch();
+    setManualSearchError(null);
+    setIsSearchOpen(false);
+  }, [cancelInFlightSearch]);
+
+  const handleSelectManualSearchCar = useCallback(
+    async (request: ManualSearchRequest) => {
+      if (!activeSessionRef.current || isManualSearching) {
+        return;
+      }
+
+      if (!apiClient.searchCar) {
+        setManualSearchError(
+          "Fitur pencarian manual belum tersedia pada koneksi API ini.",
+        );
+        return;
+      }
+
+      const searchGeneration = sessionGenerationRef.current;
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+
+      setIsManualSearching(true);
+      setManualSearchError(null);
+
+      const result = await apiClient.searchCar(idTokenRef.current, {
+        ...request,
+        signal: controller.signal,
+      });
+
+      if (
+        controller.signal.aborted ||
+        sessionGenerationRef.current !== searchGeneration
+      ) {
+        return;
+      }
+
+      searchAbortRef.current = null;
+      setIsManualSearching(false);
+
+      if (!result.ok) {
+        if (isAuthRejectionCode(result.error.code)) {
+          resetToAuthGate(formatApiErrorMessage(result.error));
+          return;
+        }
+        if (result.error.code === "RATE_LIMIT_EXCEEDED") {
+          setSession((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  quotaRemaining: 0,
+                  resetAt: result.error.resetAt ?? prev.resetAt,
+                }
+              : prev,
+          );
+        }
+        setManualSearchError(
+          formatApiErrorMessage(
+            result.error,
+            activeSessionRef.current?.dailyLimit,
+          ),
+        );
+        return;
+      }
+
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              quotaRemaining: result.data.quotaRemaining,
+              dailyLimit: result.data.dailyLimit,
+              resetAt: result.data.resetAt,
+            }
+          : prev,
+      );
+
+      if (result.data.status !== "FOUND") {
+        setManualSearchError("Data mobil tidak ditemukan. Coba kata kunci lain.");
+        return;
+      }
+
+      const savedAt = new Date(clockRef.current()).toISOString();
+      setHistoryEntries(resolvedHistoryStore.save(result.data, savedAt));
+
+      cancelInFlightScan();
+      const suspended = arEngineRef.current.suspendView();
+      setArSnapshot(suspended.snapshot);
+      // Manual search has no live camera photo -> Story Share defaults cleanly to Dark Poster
+      revokeCapturedPhotoUrl();
+      setSelectedProfile(result.data);
+      setRefreshFeedback(null);
+      setIsSearchOpen(false);
+      setActiveView("detail");
+    },
+    [
+      apiClient,
+      cancelInFlightScan,
+      isManualSearching,
+      resetToAuthGate,
+      resolvedHistoryStore,
+      revokeCapturedPhotoUrl,
+    ],
+  );
+
+  const handleSelectHistoryEntry = useCallback(
+    (profile: CarProfile) => {
+      revokeCapturedPhotoUrl();
+      setSelectedProfile(profile);
+      setRefreshFeedback(null);
+      setActiveView("detail");
+    },
+    [revokeCapturedPhotoUrl],
+  );
 
   const handleClearHistory = useCallback(() => {
     resolvedHistoryStore.clear();
@@ -811,14 +1072,14 @@ export function App({
 
   const handleBackToCamera = useCallback(() => {
     cancelInFlightRefresh();
+    revokeCapturedPhotoUrl();
     setIsRefreshing(false);
     setRefreshFeedback(null);
     setActiveView("camera");
-  }, [cancelInFlightRefresh]);
+  }, [cancelInFlightRefresh, revokeCapturedPhotoUrl]);
 
   const handleRefreshDetail = useCallback(async () => {
-    const token = idTokenRef.current;
-    if (!token || !selectedProfile || isRefreshing) {
+    if (!activeSessionRef.current || !selectedProfile || isRefreshing) {
       return;
     }
 
@@ -837,7 +1098,7 @@ export function App({
     setIsRefreshing(true);
     setRefreshFeedback(null);
 
-    const result = await apiClient.refreshCar(token, {
+    const result = await apiClient.refreshCar(idTokenRef.current, {
       slug: selectedProfile.slug,
       identity: selectedProfile.identity,
       signal: controller.signal,
@@ -943,6 +1204,7 @@ export function App({
     return (
       <AuthGate
         isVerifying={isVerifying}
+        isRestoringSession={isRestoringSession}
         errorMessage={authError}
         showFallbackButton={showFallbackButton}
         onSignInClick={handleSignInClick}
@@ -951,54 +1213,65 @@ export function App({
     );
   }
 
-  if (activeView === "detail" && selectedProfile) {
-    return (
-      <WainkDetailView
-        profile={selectedProfile}
-        onBackToCamera={handleBackToCamera}
-        onRefresh={() => {
-          void handleRefreshDetail();
-        }}
-        isRefreshing={isRefreshing}
-        refreshFeedback={refreshFeedback}
-      />
-    );
-  }
-
-  if (activeView === "history") {
-    return (
-      <ScanHistoryView
-        entries={historyEntries}
-        onBackToCamera={handleBackToCamera}
-        onSelectEntry={handleSelectHistoryEntry}
-        onClearHistory={handleClearHistory}
-      />
-    );
-  }
-
   return (
-    <CameraShell
-      session={session}
-      cameraClient={cameraClient}
-      noticeMessage={shellNotice}
-      noticeCanRetry={shellNoticeCanRetry}
-      isOffline={isOffline}
-      isScanning={isScanning}
-      scanResult={scanResult}
-      arSnapshot={arSnapshot}
-      arDetectorStatus={arDetectorStatus}
-      onShutterCapture={handleShutterCapture}
-      onTestPhotoSelect={handleTestPhotoSelect}
-      onDismissUnknown={handleDismissUnknown}
-      onRetryNotice={handleRetryNotice}
-      onDismissNotice={handleDismissNotice}
-      onToggleArPause={handleToggleArPause}
-      onSelectArCar={handleSelectArCar}
-      onVideoElementChange={handleVideoElementChange}
-      onSignOut={handleSignOut}
-      onOpenDetail={handleOpenDetailFromCamera}
-      onOpenHistory={handleOpenHistory}
-      historyCount={historyEntries.length}
-    />
+    <>
+      {activeView === "detail" && selectedProfile ? (
+        <WainkDetailView
+          profile={selectedProfile}
+          capturedPhotoUrl={capturedPhotoUrl}
+          onBackToCamera={handleBackToCamera}
+          onRefresh={() => {
+            void handleRefreshDetail();
+          }}
+          isRefreshing={isRefreshing}
+          refreshFeedback={refreshFeedback}
+        />
+      ) : activeView === "history" ? (
+        <ScanHistoryView
+          entries={historyEntries}
+          onBackToCamera={handleBackToCamera}
+          onSelectEntry={handleSelectHistoryEntry}
+          onClearHistory={handleClearHistory}
+          onOpenSearch={handleOpenSearch}
+          onSignOut={handleSignOut}
+        />
+      ) : (
+        <CameraShell
+          session={session}
+          cameraClient={cameraClient}
+          noticeMessage={shellNotice}
+          noticeCanRetry={shellNoticeCanRetry}
+          isOffline={isOffline}
+          isScanning={isScanning}
+          scanResult={scanResult}
+          arSnapshot={arSnapshot}
+          arDetectorStatus={arDetectorStatus}
+          onShutterCapture={handleShutterCapture}
+          onTestPhotoSelect={handleTestPhotoSelect}
+          onDismissUnknown={handleDismissUnknown}
+          onRetryNotice={handleRetryNotice}
+          onDismissNotice={handleDismissNotice}
+          onToggleArPause={handleToggleArPause}
+          onSelectArCar={handleSelectArCar}
+          onVideoElementChange={handleVideoElementChange}
+          onSignOut={handleSignOut}
+          onOpenDetail={handleOpenDetailFromCamera}
+          onOpenHistory={handleOpenHistory}
+          onOpenSearch={handleOpenSearch}
+          historyCount={historyEntries.length}
+        />
+      )}
+
+      {isSearchOpen && (
+        <ManualSearchModal
+          isSearching={isManualSearching}
+          errorMessage={manualSearchError}
+          onClose={handleCloseSearch}
+          onSelectCar={(req) => {
+            void handleSelectManualSearchCar(req);
+          }}
+        />
+      )}
+    </>
   );
 }
