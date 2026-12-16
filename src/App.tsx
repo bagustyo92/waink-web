@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { parseJwtExpMs } from "./auth/jwtExp";
+import { createBrowserImageProcessor } from "./capture/imageProcessor";
 import { AuthGate } from "./components/AuthGate";
 import { CameraShell } from "./components/CameraShell";
 import type {
   ApiError,
+  ApiErrorCode,
   CameraClient,
   GoogleAuthClient,
+  ImageProcessor,
   PromptUnavailableReason,
+  ScanResponse,
   SessionInfo,
   WainkApiClient,
 } from "./types";
@@ -17,7 +21,12 @@ export interface AppProps {
   authClient: GoogleAuthClient;
   apiClient: WainkApiClient;
   cameraClient: CameraClient;
+  imageProcessor?: ImageProcessor;
   clock?: () => number;
+}
+
+function isAuthRejectionCode(code: ApiErrorCode): boolean {
+  return code === "UNAUTHORIZED" || code === "FORBIDDEN_EMAIL";
 }
 
 function formatApiErrorMessage(error: ApiError, dailyLimit?: number): string {
@@ -26,6 +35,10 @@ function formatApiErrorMessage(error: ApiError, dailyLimit?: number): string {
       return "Sesi Google tidak valid atau habis. Masuk ulang dengan Google.";
     case "FORBIDDEN_EMAIL":
       return "Akun Google ini belum masuk daftar akses WAiNK.";
+    case "PAYLOAD_TOO_LARGE":
+      return error.message || "Ukuran gambar terlalu besar (maksimal 1.5 MB).";
+    case "INVALID_REQUEST":
+      return error.message || "Gambar tidak dapat diproses. Coba ambil ulang.";
     case "RATE_LIMIT_EXCEEDED": {
       const resetNote = error.resetAt
         ? ` Reset: ${error.resetAt}.`
@@ -47,12 +60,19 @@ export function App({
   authClient,
   apiClient,
   cameraClient,
+  imageProcessor,
   clock = () => Date.now(),
 }: AppProps) {
+  const resolvedImageProcessor = useMemo(
+    () => imageProcessor ?? createBrowserImageProcessor(),
+    [imageProcessor],
+  );
+
   const [idToken, setIdToken] = useState<string | null>(null);
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
+  const [scanResult, setScanResult] = useState<ScanResponse | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [shellNotice, setShellNotice] = useState<string | null>(null);
   const [showFallbackButton, setShowFallbackButton] = useState(false);
@@ -63,12 +83,29 @@ export function App({
   const clockRef = useRef(clock);
   clockRef.current = clock;
 
-  const resetToAuthGate = useCallback((message: string | null) => {
-    setIdToken(null);
-    setSession(null);
-    setShellNotice(null);
-    setAuthError(message);
+  const sessionGenerationRef = useRef(0);
+  const scanAbortRef = useRef<AbortController | null>(null);
+
+  const cancelInFlightScan = useCallback(() => {
+    scanAbortRef.current?.abort();
+    scanAbortRef.current = null;
   }, []);
+
+  const resetToAuthGate = useCallback(
+    (message: string | null) => {
+      sessionGenerationRef.current += 1;
+      cancelInFlightScan();
+      setIsScanning(false);
+      setIdToken(null);
+      setSession(null);
+      setScanResult(null);
+      setShellNotice(null);
+      setAuthError(message);
+    },
+    [cancelInFlightScan],
+  );
+
+  useEffect(() => () => cancelInFlightScan(), [cancelInFlightScan]);
 
   const verifyCredential = useCallback(
     async (credential: string) => {
@@ -83,11 +120,7 @@ export function App({
       setIsVerifying(false);
 
       if (!result.ok) {
-        const isAuthRejection =
-          result.error.code === "UNAUTHORIZED" ||
-          result.error.code === "FORBIDDEN_EMAIL";
-
-        if (wasAuthenticated && !isAuthRejection) {
+        if (wasAuthenticated && !isAuthRejectionCode(result.error.code)) {
           // Keep active camera session alive on transient network/server errors during silent refresh
           setShellNotice(formatApiErrorMessage(result.error));
           return;
@@ -197,53 +230,117 @@ export function App({
     resetToAuthGate(null);
   }, [authClient, resetToAuthGate]);
 
-  const handleShutterPress = useCallback(async () => {
-    if (!idToken) {
-      return;
-    }
-
-    setIsScanning(true);
-    setShellNotice(null);
-
-    const result = await apiClient.probeScan(idToken);
-    setIsScanning(false);
-
-    if (!result.ok) {
-      if (
-        result.error.code === "UNAUTHORIZED" ||
-        result.error.code === "FORBIDDEN_EMAIL"
-      ) {
-        resetToAuthGate(formatApiErrorMessage(result.error));
+  const executeScan = useCallback(
+    async (prepareImage: () => Promise<Blob>) => {
+      if (!idToken || isScanning) {
         return;
       }
-      if (result.error.code === "RATE_LIMIT_EXCEEDED") {
-        setSession((prev) =>
-          prev
-            ? {
-                ...prev,
-                quotaRemaining: 0,
-                resetAt: result.error.resetAt ?? prev.resetAt,
-              }
-            : prev,
-        );
-      }
-      setShellNotice(
-        formatApiErrorMessage(result.error, activeSessionRef.current?.dailyLimit),
-      );
-      return;
-    }
 
-    setSession((prev) =>
-      prev
-        ? {
-            ...prev,
-            quotaRemaining: result.data.quotaRemaining,
-            dailyLimit: result.data.dailyLimit,
-            resetAt: result.data.resetAt,
-          }
-        : prev,
-    );
-  }, [apiClient, idToken, resetToAuthGate]);
+      const scanGeneration = sessionGenerationRef.current;
+      const controller = new AbortController();
+      scanAbortRef.current = controller;
+
+      setIsScanning(true);
+      setShellNotice(null);
+
+      let compressedBlob: Blob;
+      try {
+        compressedBlob = await prepareImage();
+      } catch (err) {
+        if (sessionGenerationRef.current !== scanGeneration) {
+          return;
+        }
+        scanAbortRef.current = null;
+        setIsScanning(false);
+        setShellNotice(
+          err instanceof Error
+            ? err.message
+            : "Gagal memproses gambar dari kamera.",
+        );
+        return;
+      }
+
+      if (
+        controller.signal.aborted ||
+        sessionGenerationRef.current !== scanGeneration
+      ) {
+        return;
+      }
+
+      const result = await apiClient.scanCar(idToken, {
+        image: compressedBlob,
+        signal: controller.signal,
+      });
+
+      if (
+        controller.signal.aborted ||
+        sessionGenerationRef.current !== scanGeneration
+      ) {
+        return;
+      }
+
+      scanAbortRef.current = null;
+      setIsScanning(false);
+
+      if (!result.ok) {
+        if (isAuthRejectionCode(result.error.code)) {
+          resetToAuthGate(formatApiErrorMessage(result.error));
+          return;
+        }
+        if (result.error.code === "RATE_LIMIT_EXCEEDED") {
+          setSession((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  quotaRemaining: 0,
+                  resetAt: result.error.resetAt ?? prev.resetAt,
+                }
+              : prev,
+          );
+        }
+        setShellNotice(
+          formatApiErrorMessage(
+            result.error,
+            activeSessionRef.current?.dailyLimit,
+          ),
+        );
+        return;
+      }
+
+      setScanResult(result.data);
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              quotaRemaining: result.data.quotaRemaining,
+              dailyLimit: result.data.dailyLimit,
+              resetAt: result.data.resetAt,
+            }
+          : prev,
+      );
+    },
+    [apiClient, idToken, isScanning, resetToAuthGate],
+  );
+
+  const handleShutterCapture = useCallback(
+    (videoElement: HTMLVideoElement) => {
+      void executeScan(() =>
+        resolvedImageProcessor.captureFromVideo(videoElement),
+      );
+    },
+    [executeScan, resolvedImageProcessor],
+  );
+
+  const handleTestPhotoSelect = useCallback(
+    (file: File) => {
+      void executeScan(() => resolvedImageProcessor.processFile(file));
+    },
+    [executeScan, resolvedImageProcessor],
+  );
+
+  const handleDismissUnknown = useCallback(() => {
+    setScanResult((prev) => (prev?.status === "UNKNOWN" ? null : prev));
+  }, []);
 
   if (!session) {
     return (
@@ -263,9 +360,10 @@ export function App({
       cameraClient={cameraClient}
       noticeMessage={shellNotice}
       isScanning={isScanning}
-      onShutterPress={() => {
-        void handleShutterPress();
-      }}
+      scanResult={scanResult}
+      onShutterCapture={handleShutterCapture}
+      onTestPhotoSelect={handleTestPhotoSelect}
+      onDismissUnknown={handleDismissUnknown}
       onSignOut={handleSignOut}
     />
   );

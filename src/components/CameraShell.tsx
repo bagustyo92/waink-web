@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import type { CameraClient, SessionInfo } from "../types";
+import type { CameraClient, ScanResponse, SessionInfo } from "../types";
+import { WainkSummaryCard } from "./WainkSummaryCard";
 
 export interface CameraShellProps {
   session: SessionInfo;
   cameraClient: CameraClient;
   noticeMessage: string | null;
   isScanning: boolean;
-  onShutterPress: () => void;
+  scanResult: ScanResponse | null;
+  onShutterCapture: (videoElement: HTMLVideoElement) => void;
+  onTestPhotoSelect: (file: File) => void;
+  onDismissUnknown: () => void;
   onSignOut: () => void;
 }
 
@@ -15,10 +19,14 @@ export function CameraShell({
   cameraClient,
   noticeMessage,
   isScanning,
-  onShutterPress,
+  scanResult,
+  onShutterCapture,
+  onTestPhotoSelect,
+  onDismissUnknown,
   onSignOut,
 }: CameraShellProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -43,7 +51,7 @@ export function CameraShell({
       .catch(() => {
         if (!cancelled) {
           setCameraError(
-            "Akses kamera ditolak atau tidak tersedia. Izinkan kamera di browser untuk mulai scan.",
+            "Akses kamera ditolak atau tidak tersedia. Izinkan kamera atau gunakan tombol FOTO untuk foto uji.",
           );
         }
       });
@@ -55,6 +63,20 @@ export function CameraShell({
   }, [cameraClient]);
 
   const isExhausted = session.quotaRemaining <= 0;
+
+  const handleShutterClick = () => {
+    if (videoRef.current) {
+      onShutterCapture(videoRef.current);
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) {
+      onTestPhotoSelect(file);
+    }
+  };
 
   return (
     <main
@@ -110,12 +132,65 @@ export function CameraShell({
         </div>
       </header>
 
-      {/* Optional Camera Error or API Notice */}
-      <div className="relative z-10 mx-auto flex w-full max-w-[340px] flex-col gap-2 px-4">
+      {/* Center Overlay Slot: Scanning Indicator / GTA 6 WAiNK Summary Card / Non-Intrusive UNKNOWN & Notices */}
+      <div className="relative z-10 mx-auto flex w-full max-w-[360px] flex-col items-center gap-2.5 px-3">
+        {isScanning && (
+          <div
+            data-testid="scanning-indicator"
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2 rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 py-2"
+          >
+            <span
+              aria-hidden="true"
+              className="h-2 w-2 animate-pulse rounded-full bg-[var(--waink-amber)]"
+            />
+            <span className="font-hud text-[13px] font-bold tracking-[0.08em] uppercase text-[var(--waink-ink-primary)]">
+              SCANNING CAR...
+            </span>
+          </div>
+        )}
+
+        {!isScanning && scanResult?.status === "FOUND" && (
+          <WainkSummaryCard
+            key={`${scanResult.slug}:${scanResult.updatedAt}`}
+            result={scanResult}
+          />
+        )}
+
+        {!isScanning && scanResult?.status === "UNKNOWN" && (
+          <div
+            data-testid="waink-unknown-banner"
+            role="status"
+            aria-live="polite"
+            className="flex w-full max-w-[336px] items-center justify-between gap-2 rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 py-2"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span
+                aria-hidden="true"
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--waink-icon-bg)] text-[11px] font-bold text-[var(--waink-amber)]"
+              >
+                ?
+              </span>
+              <p className="font-hud truncate text-[13px] font-bold tracking-[0.05em] uppercase text-[var(--waink-ink-label)]">
+                MOBIL TIDAK TERDETEKSI · ARAHKAN KE BODI MOBIL
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onDismissUnknown}
+              aria-label="Tutup notifikasi tidak terdeteksi"
+              className="font-hud flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center text-[12px] font-bold uppercase text-[var(--waink-ink-muted)] hover:text-[var(--waink-ink-primary)]"
+            >
+              OK
+            </button>
+          </div>
+        )}
+
         {cameraError && (
           <div
             role="status"
-            className="rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-panel-bg)] px-3.5 py-3 text-center text-[12.5px] text-[var(--waink-ink-label)]"
+            className="w-full max-w-[336px] rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-panel-bg)] px-3.5 py-2.5 text-center text-[12.5px] text-[var(--waink-ink-label)]"
           >
             {cameraError}
           </div>
@@ -124,7 +199,7 @@ export function CameraShell({
         {noticeMessage && (
           <div
             role="alert"
-            className="rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 py-2.5 text-center text-[12.5px] text-[var(--waink-ink-primary)]"
+            className="w-full max-w-[336px] rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 py-2.5 text-center text-[12.5px] text-[var(--waink-ink-primary)]"
           >
             {noticeMessage}
           </div>
@@ -133,13 +208,30 @@ export function CameraShell({
 
       {/* Bottom Minimal Controls matching GTA 6 WAiNK wireframe (>= 44px targets) */}
       <footer className="relative z-10 grid grid-cols-3 items-center px-4 pb-[max(20px,env(safe-area-inset-bottom))]">
-        <div />
+        <div className="flex justify-start">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            aria-label="Pilih foto uji"
+            onChange={handleFileChange}
+            className="sr-only"
+          />
+          <button
+            type="button"
+            disabled={isScanning}
+            onClick={() => fileInputRef.current?.click()}
+            className="font-hud min-h-[44px] cursor-pointer rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-hud-scrim)] px-4 text-[13px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)] disabled:opacity-50"
+          >
+            FOTO
+          </button>
+        </div>
 
         <div className="flex justify-center">
           <button
             type="button"
             aria-label="Scan mobil"
-            onClick={onShutterPress}
+            onClick={handleShutterClick}
             disabled={isScanning}
             className="flex h-14 w-14 cursor-pointer items-center justify-center rounded-full border-[2.5px] border-[var(--waink-ink-primary)] bg-transparent p-1 transition-opacity active:opacity-75 disabled:opacity-50"
           >

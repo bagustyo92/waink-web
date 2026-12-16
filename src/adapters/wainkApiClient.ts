@@ -1,7 +1,8 @@
 import type {
   ApiError,
   ApiResult,
-  ScanProbeResult,
+  ScanCarOptions,
+  ScanResponse,
   SessionInfo,
   WainkApiClient,
 } from "../types";
@@ -47,6 +48,21 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
       message: payload.message ?? "Forbidden",
     };
   }
+  if (res.status === 413) {
+    return {
+      code: "PAYLOAD_TOO_LARGE",
+      status: 413,
+      message:
+        payload.message ?? "Ukuran gambar terlalu besar (maksimal 1.5 MB).",
+    };
+  }
+  if (res.status === 400) {
+    return {
+      code: "INVALID_REQUEST",
+      status: 400,
+      message: payload.message ?? "Permintaan gambar tidak valid.",
+    };
+  }
   if (res.status === 429) {
     return {
       code: "RATE_LIMIT_EXCEEDED",
@@ -69,25 +85,15 @@ export function createWainkApiClient(
   const baseUrl = normalizeBaseUrl(options.baseUrl);
   const fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
 
-  async function requestJson<T>(
+  async function executeRequest<T>(
     path: string,
-    method: "GET" | "POST",
-    idToken: string,
+    init: RequestInit,
   ): Promise<ApiResult<T>> {
     try {
-      const headers: Record<string, string> = {
-        Authorization: `Bearer ${idToken}`,
-      };
-      if (method === "POST") {
-        headers["Content-Type"] = "application/json";
-      }
-
       const res = await fetchFn(`${baseUrl}${path}`, {
-        method,
         mode: "cors",
         credentials: "omit",
-        headers,
-        body: method === "POST" ? JSON.stringify({}) : undefined,
+        ...init,
       });
 
       if (!res.ok) {
@@ -110,11 +116,29 @@ export function createWainkApiClient(
 
   return {
     verifySession(idToken: string): Promise<ApiResult<SessionInfo>> {
-      return requestJson<SessionInfo>("/api/session", "GET", idToken);
+      return executeRequest<SessionInfo>("/api/session", {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+      });
     },
 
-    probeScan(idToken: string): Promise<ApiResult<ScanProbeResult>> {
-      return requestJson<ScanProbeResult>("/api/scan", "POST", idToken);
+    scanCar(
+      idToken: string,
+      scanOptions: ScanCarOptions,
+    ): Promise<ApiResult<ScanResponse>> {
+      const formData = new FormData();
+      formData.append("image", scanOptions.image, "scan.jpg");
+
+      return executeRequest<ScanResponse>("/api/scan", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: formData,
+        signal: scanOptions.signal,
+      });
     },
   };
 }

@@ -8,14 +8,94 @@ export interface SessionInfo extends QuotaSnapshot {
   authenticated: true;
 }
 
-export interface ScanProbeResult extends QuotaSnapshot {
-  status: "STUB";
+export type FeatureStatus = "standard" | "trim_only" | "unavailable";
+
+export interface FeatureItem {
+  name: string;
+  status: FeatureStatus;
+}
+
+export interface CarFeatures {
+  safety: FeatureItem[];
+  comfort: FeatureItem[];
+  infotainment: FeatureItem[];
+}
+
+export interface PriceVariant {
+  label: string;
+  min: number;
+  max: number;
+}
+
+export interface CarIdentity {
+  make: string;
+  model: string;
+  generation: string;
+  yearRange: string;
+  bodyType: string;
+  confidence: number;
+}
+
+export interface PricingIdr {
+  usedMin: number;
+  usedMax: number;
+  variants: PriceVariant[];
+  launchNewRange: string;
+  stillSoldNew: boolean;
+  currentNewOtr: string | null;
+}
+
+export interface CarSpecs {
+  engine: string;
+  transmission: string;
+  seats: number;
+  fuelEconomy: string;
+}
+
+export interface QuickLinks {
+  fbMarketplace: string;
+  olx: string;
+  mobil123: string;
+  oto: string;
+}
+
+export interface CarProfile {
+  slug: string;
+  identity: CarIdentity;
+  pricingIdr: PricingIdr;
+  specs: CarSpecs;
+  features: CarFeatures;
+  pros: string[];
+  cons: string[];
+  quickLinks: QuickLinks;
+  updatedAt: string;
+}
+
+export interface ScanFoundResponse extends CarProfile, QuotaSnapshot {
+  status: "FOUND";
+  source: "cache" | "fresh";
+  refreshCooldownSeconds?: number;
+}
+
+export interface ScanUnknownResponse extends QuotaSnapshot {
+  status: "UNKNOWN";
+  reason: "not_a_car" | "low_confidence";
+  confidence: number;
+}
+
+export type ScanResponse = ScanFoundResponse | ScanUnknownResponse;
+
+export interface ScanCarOptions {
+  image: Blob;
+  signal?: AbortSignal;
 }
 
 export type ApiErrorCode =
   | "UNAUTHORIZED"
   | "FORBIDDEN_EMAIL"
   | "RATE_LIMIT_EXCEEDED"
+  | "PAYLOAD_TOO_LARGE"
+  | "INVALID_REQUEST"
   | "NETWORK_ERROR"
   | "SERVER_ERROR";
 
@@ -33,7 +113,15 @@ export type ApiResult<T> =
 
 export interface WainkApiClient {
   verifySession(idToken: string): Promise<ApiResult<SessionInfo>>;
-  probeScan(idToken: string): Promise<ApiResult<ScanProbeResult>>;
+  scanCar(
+    idToken: string,
+    options: ScanCarOptions,
+  ): Promise<ApiResult<ScanResponse>>;
+}
+
+export interface ImageProcessor {
+  captureFromVideo(videoElement: HTMLVideoElement): Promise<Blob>;
+  processFile(file: Blob): Promise<Blob>;
 }
 
 export type PromptUnavailableReason = "suppressed" | "unconfigured";

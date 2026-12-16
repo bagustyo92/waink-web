@@ -6,8 +6,55 @@ import { App } from "../src/App";
 import type {
   CameraClient,
   GoogleAuthClient,
+  ImageProcessor,
+  ScanFoundResponse,
   WainkApiClient,
 } from "../src/types";
+
+const MOCK_FOUND_SCAN: ScanFoundResponse = {
+  status: "FOUND",
+  source: "fresh",
+  slug: "mitsubishi-xpander-cross-gen1-2019-2022",
+  identity: {
+    make: "Mitsubishi",
+    model: "Xpander Cross",
+    generation: "Gen 1",
+    yearRange: "2019-2022",
+    bodyType: "Low SUV",
+    confidence: 0.92,
+  },
+  pricingIdr: {
+    usedMin: 195_000_000,
+    usedMax: 245_000_000,
+    variants: [{ label: "AT Premium", min: 215_000_000, max: 245_000_000 }],
+    launchNewRange: "267jt - 286jt",
+    stillSoldNew: true,
+    currentNewOtr: "~325jt",
+  },
+  specs: {
+    engine: "1.5L Bensin",
+    transmission: "MT/AT",
+    seats: 7,
+    fuelEconomy: "12-15 km/L",
+  },
+  features: {
+    safety: [{ name: "Dual Airbags", status: "standard" }],
+    comfort: [{ name: "Keyless + Push Start", status: "standard" }],
+    infotainment: [{ name: "CarPlay / Android Auto", status: "standard" }],
+  },
+  pros: ["Suspensi empuk"],
+  cons: ["Tarikan atas santai"],
+  quickLinks: {
+    fbMarketplace: "https://www.facebook.com/marketplace/jakarta/search/?query=Mitsubishi%20Xpander%20Cross%202021",
+    olx: "https://www.olx.co.id/items/q-mitsubishi-xpander-cross-2021",
+    mobil123: "https://www.mobil123.com/mobil-dijual/indonesia?keyword=Mitsubishi%20Xpander%20Cross%202021",
+    oto: "https://www.oto.com/mobil-bekas?q=Mitsubishi%20Xpander%20Cross%202021",
+  },
+  updatedAt: "2026-12-15T05:00:00.000Z",
+  quotaRemaining: 14,
+  dailyLimit: 15,
+  resetAt: "2026-12-16T00:00:00+07:00",
+};
 
 function makeJwtWithExp(expSeconds: number): string {
   const header = btoa(JSON.stringify({ alg: "RS256", typ: "JWT" }))
@@ -55,14 +102,9 @@ function createMockDependencies() {
         resetAt: "2026-12-16T00:00:00+07:00",
       },
     })),
-    probeScan: vi.fn(async () => ({
+    scanCar: vi.fn(async () => ({
       ok: true as const,
-      data: {
-        status: "STUB" as const,
-        quotaRemaining: 14,
-        dailyLimit: 15,
-        resetAt: "2026-12-16T00:00:00+07:00",
-      },
+      data: MOCK_FOUND_SCAN,
     })),
   };
 
@@ -72,10 +114,20 @@ function createMockDependencies() {
     })),
   };
 
+  const imageProcessor: ImageProcessor = {
+    captureFromVideo: vi.fn(
+      async () => new Blob([new Uint8Array(64)], { type: "image/jpeg" }),
+    ),
+    processFile: vi.fn(
+      async () => new Blob([new Uint8Array(64)], { type: "image/jpeg" }),
+    ),
+  };
+
   return {
     authClient,
     apiClient,
     cameraClient,
+    imageProcessor,
     stopCamera,
     triggerCredential: (token: string) => onCredential?.(token),
     triggerPromptUnavailable: (
@@ -367,7 +419,7 @@ describe("waink-web Auth Gate & Session seam", () => {
     const nowMs = Date.parse("2026-12-15T05:00:00Z");
     const token = makeJwtWithExp(Math.floor(nowMs / 1000) + 3600);
 
-    deps.apiClient.probeScan = vi
+    deps.apiClient.scanCar = vi
       .fn()
       .mockResolvedValueOnce({
         ok: false as const,
@@ -393,6 +445,7 @@ describe("waink-web Auth Gate & Session seam", () => {
         authClient={deps.authClient}
         apiClient={deps.apiClient}
         cameraClient={deps.cameraClient}
+        imageProcessor={deps.imageProcessor}
         clock={() => nowMs}
       />,
     );
@@ -458,15 +511,10 @@ describe("waink-web Auth Gate & Session seam", () => {
         expect((init?.headers as Record<string, string>).Authorization).toBe(
           `Bearer ${idToken}`,
         );
-        return new Response(
-          JSON.stringify({
-            status: "STUB",
-            quotaRemaining: 14,
-            dailyLimit: 15,
-            resetAt: "2026-12-16T00:00:00+07:00",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
+        return new Response(JSON.stringify(MOCK_FOUND_SCAN), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }
 
       throw new Error(`Unexpected URL: ${url}`);
@@ -482,6 +530,7 @@ describe("waink-web Auth Gate & Session seam", () => {
         authClient={deps.authClient}
         apiClient={realApiClient}
         cameraClient={deps.cameraClient}
+        imageProcessor={deps.imageProcessor}
         clock={() => nowMs}
       />,
     );
