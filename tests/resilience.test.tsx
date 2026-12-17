@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
+import { holdLockToScan } from "./helpers";
 import type {
   CameraClient,
   GoogleAuthClient,
@@ -161,11 +162,12 @@ describe("Production error resilience UX (502, offline, 429, camera permission)"
         cameraClient={harness.cameraClient}
         imageProcessor={harness.imageProcessor}
         clock={harness.clock}
+        holdLockDurationMs={20}
       />,
     );
 
     await harness.signIn();
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
 
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(
@@ -186,7 +188,6 @@ describe("Production error resilience UX (502, offline, 429, camera permission)"
   });
 
   it("displays offline banner on network drop and offers COBA LAGI on network failures", async () => {
-    const user = userEvent.setup();
     const harness = createResilienceHarness();
     harness.apiClient.scanCar = vi.fn(async () => ({
       ok: false as const,
@@ -204,6 +205,7 @@ describe("Production error resilience UX (502, offline, 429, camera permission)"
         cameraClient={harness.cameraClient}
         imageProcessor={harness.imageProcessor}
         clock={harness.clock}
+        holdLockDurationMs={20}
       />,
     );
 
@@ -221,7 +223,7 @@ describe("Production error resilience UX (502, offline, 429, camera permission)"
     });
     expect(screen.queryByTestId("offline-banner")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(/periksa koneksi/i);
       expect(
@@ -231,7 +233,6 @@ describe("Production error resilience UX (502, offline, 429, camera permission)"
   });
 
   it("shows explicit 00:00 WIB reset notice on 429 without a retry CTA", async () => {
-    const user = userEvent.setup();
     const harness = createResilienceHarness();
     harness.apiClient.scanCar = vi.fn(async () => ({
       ok: false as const,
@@ -251,11 +252,12 @@ describe("Production error resilience UX (502, offline, 429, camera permission)"
         cameraClient={harness.cameraClient}
         imageProcessor={harness.imageProcessor}
         clock={harness.clock}
+        holdLockDurationMs={20}
       />,
     );
 
     await harness.signIn();
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
 
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(/00:00 WIB/i);

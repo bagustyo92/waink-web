@@ -4,6 +4,8 @@ const ALLOWED_ROUTES: Record<string, ReadonlySet<string>> = {
     "/api/auth/login",
     "/api/auth/logout",
     "/api/scan",
+    "/api/scan/identify",
+    "/api/scan/enrich",
     "/api/search",
   ]),
   OPTIONS: new Set([
@@ -12,6 +14,8 @@ const ALLOWED_ROUTES: Record<string, ReadonlySet<string>> = {
     "/api/auth/login",
     "/api/auth/logout",
     "/api/scan",
+    "/api/scan/identify",
+    "/api/scan/enrich",
     "/api/search",
   ]),
 };

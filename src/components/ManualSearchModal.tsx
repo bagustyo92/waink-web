@@ -3,6 +3,7 @@ import {
   parseCustomCarQuery,
   searchIndonesiaCatalog,
   type CatalogCarEntry,
+  type CatalogVehicleFilter,
 } from "../search/indonesiaCarCatalog";
 import type { ManualSearchRequest } from "../types";
 
@@ -20,16 +21,27 @@ export function ManualSearchModal({
   onSelectCar,
 }: ManualSearchModalProps) {
   const [query, setQuery] = useState("");
+  const [vehicleFilter, setVehicleFilter] =
+    useState<CatalogVehicleFilter>("all");
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
 
-  const matches = useMemo(() => searchIndonesiaCatalog(query, 14), [query]);
+  const matches = useMemo(
+    () => searchIndonesiaCatalog(query, 14, vehicleFilter),
+    [query, vehicleFilter],
+  );
   const customFallback = useMemo(
-    () => (query.trim().length >= 3 ? parseCustomCarQuery(query) : null),
-    [query],
+    () =>
+      query.trim().length >= 3
+        ? parseCustomCarQuery(
+            query,
+            vehicleFilter === "all" ? undefined : vehicleFilter,
+          )
+        : null,
+    [query, vehicleFilter],
   );
 
   const handleSelectEntry = (entry: CatalogCarEntry) => {
@@ -43,6 +55,7 @@ export function ManualSearchModal({
       yearStart: entry.yearStart,
       yearEnd: entry.yearEnd,
       bodyType: entry.bodyType,
+      vehicleType: entry.vehicleType ?? "car",
     });
   };
 
@@ -75,7 +88,7 @@ export function ManualSearchModal({
 
           <div className="min-w-0 flex-1">
             <h1 className="font-hud truncate text-[18px] leading-tight font-extrabold tracking-[0.05em] uppercase text-[var(--waink-ink-primary)]">
-              CARI MOBIL MANUAL
+              CARI MOBIL &amp; MOTOR
             </h1>
             <p className="m-0 truncate text-[11px] text-[var(--waink-ink-muted)]">
               0 token Vision · Cache hit tidak potong kuota
@@ -83,8 +96,8 @@ export function ManualSearchModal({
           </div>
         </div>
 
-        {/* Search Input */}
-        <div className="mx-auto w-full max-w-[480px] px-3 pb-3">
+        {/* Search Input + Vehicle Type Filter */}
+        <div className="mx-auto flex w-full max-w-[480px] flex-col gap-2 px-3 pb-3">
           <div className="relative flex items-center">
             <input
               ref={inputRef}
@@ -92,10 +105,42 @@ export function ManualSearchModal({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               disabled={isSearching}
-              placeholder="Ketik mobil, mis. Yaris, Innova Reborn, Brio 2020..."
-              aria-label="Nama merek atau model mobil"
+              placeholder="Ketik mobil/motor, mis. Yaris, NMAX, Vario 160, Brio..."
+              aria-label="Nama merek atau model mobil atau motor"
               className="min-h-[46px] w-full rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-panel-bg)] px-3.5 py-2.5 text-[14px] text-[var(--waink-ink-primary)] placeholder:text-[var(--waink-ink-muted)] focus:border-[var(--waink-ink-primary)] focus:outline-none disabled:opacity-60"
             />
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Filter jenis kendaraan"
+            className="grid grid-cols-3 gap-1.5"
+          >
+            {(
+              [
+                { value: "all", label: "SEMUA" },
+                { value: "car", label: "MOBIL" },
+                { value: "motorcycle", label: "MOTOR" },
+              ] as const
+            ).map((tab) => {
+              const active = vehicleFilter === tab.value;
+              return (
+                <button
+                  key={tab.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setVehicleFilter(tab.value)}
+                  className={`font-hud min-h-[36px] cursor-pointer rounded-[var(--r-btn)] border text-[12px] font-bold tracking-[0.06em] uppercase transition-colors ${
+                    active
+                      ? "border-[var(--waink-ink-primary)] bg-[var(--waink-ink-primary)] text-[var(--waink-screen-bg)]"
+                      : "border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] text-[var(--waink-ink-label)] hover:bg-[var(--waink-panel-bg)]"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
         </div>
       </header>
@@ -130,7 +175,11 @@ export function ManualSearchModal({
         <p className="font-hud m-0 px-0.5 text-[11.5px] font-bold tracking-[0.08em] uppercase text-[var(--waink-ink-brand)]">
           {query.trim()
             ? `PILIH GENERASI / MODEL (${matches.length})`
-            : "MOBIL POPULER INDONESIA"}
+            : vehicleFilter === "motorcycle"
+              ? "MOTOR POPULER INDONESIA"
+              : vehicleFilter === "car"
+                ? "MOBIL POPULER INDONESIA"
+                : "MOBIL & MOTOR POPULER INDONESIA"}
         </p>
 
         {matches.length > 0 ? (
@@ -145,6 +194,7 @@ export function ManualSearchModal({
                 >
                   <div className="min-w-0">
                     <p className="font-hud m-0 truncate text-[11.5px] font-bold tracking-[0.07em] uppercase text-[var(--waink-ink-brand)]">
+                      {entry.vehicleType === "motorcycle" ? "MOTOR" : "MOBIL"} ·{" "}
                       {entry.make.toUpperCase()} · {entry.bodyType.toUpperCase()}
                     </p>
                     <p className="font-hud m-0 truncate text-[17px] leading-tight font-extrabold tracking-[0.03em] uppercase text-[var(--waink-ink-primary)]">

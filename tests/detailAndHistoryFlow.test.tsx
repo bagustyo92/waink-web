@@ -7,6 +7,7 @@ import {
   createLocalStorageHistoryStore,
   SCAN_HISTORY_STORAGE_KEY,
 } from "../src/history/scanHistoryStore";
+import { holdLockToScan } from "./helpers";
 import type {
   CameraClient,
   GoogleAuthClient,
@@ -214,7 +215,7 @@ describe("waink-web Full Detail View, Refresh Harga, Marketplace Links & History
     window.localStorage.clear();
   });
 
-  it("replaces and pauses the camera when tapping WAiNK Summary Card and resumes camera on ← CAMERA", async () => {
+  it("replaces and pauses the camera when tapping WAiNK Summary Card, resumes camera on ← CAMERA with stuck card cleared, and supports body tap", async () => {
     const user = userEvent.setup();
     const harness = createHarness();
 
@@ -226,6 +227,7 @@ describe("waink-web Full Detail View, Refresh Harga, Marketplace Links & History
         imageProcessor={harness.imageProcessor}
         historyStore={createLocalStorageHistoryStore(window.localStorage)}
         clock={harness.clock}
+        holdLockDurationMs={20}
       />,
     );
 
@@ -233,16 +235,16 @@ describe("waink-web Full Detail View, Refresh Harga, Marketplace Links & History
     expect(harness.cameraClient.start).toHaveBeenCalledTimes(1);
     expect(harness.stopCamera).not.toHaveBeenCalled();
 
-    // Scan car to show WAiNK AR Summary Card
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    // Hold Lock to scan car and show compact WAiNK AR Summary Card
+    await holdLockToScan();
     await waitFor(() => {
       expect(screen.getByTestId("waink-summary-card")).toBeInTheDocument();
     });
 
     // Horizontal swipe on card body toggles page WITHOUT opening detail view
     const cardBody = screen.getByTestId("waink-card-body");
-    fireEvent.pointerDown(cardBody, { clientX: 200, pointerId: 1 });
-    fireEvent.pointerUp(cardBody, { clientX: 100, pointerId: 1 });
+    fireEvent.pointerDown(cardBody, { clientX: 200, clientY: 100, pointerId: 1 });
+    fireEvent.pointerUp(cardBody, { clientX: 100, clientY: 100, pointerId: 1 });
     expect(screen.getByTestId("camera-viewfinder")).toBeInTheDocument();
     expect(screen.queryByTestId("waink-detail-view")).not.toBeInTheDocument();
 
@@ -253,16 +255,21 @@ describe("waink-web Full Detail View, Refresh Harga, Marketplace Links & History
     expect(screen.queryByTestId("camera-viewfinder")).not.toBeInTheDocument();
     expect(harness.stopCamera).toHaveBeenCalledTimes(1);
 
-    // Tap ← CAMERA -> resumes live camera viewfinder
+    // Tap ← CAMERA -> resumes live camera viewfinder AND clears previous card (Bug #3 fix)
     await user.click(screen.getByRole("button", { name: /camera/i }));
 
     await waitFor(() => {
       expect(screen.getByTestId("camera-viewfinder")).toBeInTheDocument();
     });
     expect(screen.queryByTestId("waink-detail-view")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("waink-summary-card")).not.toBeInTheDocument();
     expect(harness.cameraClient.start).toHaveBeenCalledTimes(2);
 
-    // Tapping the card body directly also opens Full Detail View and pauses camera
+    // Re-lock and tap card body directly -> opens Full Detail View and pauses camera
+    await holdLockToScan();
+    await waitFor(() => {
+      expect(screen.getByTestId("waink-summary-card")).toBeInTheDocument();
+    });
     await user.click(screen.getByTestId("waink-card-body"));
     expect(screen.getByTestId("waink-detail-view")).toBeInTheDocument();
     expect(harness.stopCamera).toHaveBeenCalledTimes(2);
@@ -280,11 +287,12 @@ describe("waink-web Full Detail View, Refresh Harga, Marketplace Links & History
         imageProcessor={harness.imageProcessor}
         historyStore={createLocalStorageHistoryStore(window.localStorage)}
         clock={harness.clock}
+        holdLockDurationMs={20}
       />,
     );
 
     await harness.signIn();
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
     await waitFor(() => {
       expect(screen.getByTestId("waink-summary-card")).toBeInTheDocument();
     });
@@ -401,11 +409,12 @@ describe("waink-web Full Detail View, Refresh Harga, Marketplace Links & History
         imageProcessor={harness.imageProcessor}
         historyStore={createLocalStorageHistoryStore(window.localStorage)}
         clock={harness.clock}
+        holdLockDurationMs={20}
       />,
     );
 
     await harness.signIn();
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
     await waitFor(() => {
       expect(screen.getByTestId("waink-summary-card")).toBeInTheDocument();
     });
@@ -437,17 +446,22 @@ describe("waink-web Full Detail View, Refresh Harga, Marketplace Links & History
         );
       }
 
+      if (
+        url === "https://waink-api.vercel.app/api/scan/identify" ||
+        (url === "https://waink-api.vercel.app/api/scan" &&
+          init?.body instanceof FormData)
+      ) {
+        expect(init?.mode).toBe("cors");
+        expect(init?.credentials).toBe("include");
+        return new Response(JSON.stringify(XPANDER_FOUND), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+
       if (url === "https://waink-api.vercel.app/api/scan") {
         expect(init?.mode).toBe("cors");
         expect(init?.credentials).toBe("include");
-
-        // Initial multipart photo scan
-        if (init?.body instanceof FormData) {
-          return new Response(JSON.stringify(XPANDER_FOUND), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          });
-        }
 
         // JSON refreshCar calls
         expect((init?.headers as Record<string, string>)["Content-Type"]).toBe(
@@ -525,11 +539,12 @@ describe("waink-web Full Detail View, Refresh Harga, Marketplace Links & History
         imageProcessor={harness.imageProcessor}
         historyStore={createLocalStorageHistoryStore(window.localStorage)}
         clock={harness.clock}
+        holdLockDurationMs={20}
       />,
     );
 
     await harness.signIn();
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
     await waitFor(() => {
       expect(screen.getByTestId("waink-summary-card")).toBeInTheDocument();
     });
@@ -579,20 +594,21 @@ describe("waink-web Full Detail View, Refresh Harga, Marketplace Links & History
         imageProcessor={harness.imageProcessor}
         historyStore={createLocalStorageHistoryStore(window.localStorage)}
         clock={harness.clock}
+        holdLockDurationMs={20}
       />,
     );
 
     await harness.signIn();
 
     // Scan two different cars
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
     await waitFor(() => {
       expect(screen.getByTestId("waink-summary-card")).toHaveTextContent(
         "XPANDER CROSS",
       );
     });
 
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
     await waitFor(() => {
       expect(screen.getByTestId("waink-summary-card")).toHaveTextContent("JAZZ");
     });
@@ -675,11 +691,12 @@ describe("waink-web Full Detail View, Refresh Harga, Marketplace Links & History
         imageProcessor={harness.imageProcessor}
         historyStore={createLocalStorageHistoryStore(window.localStorage)}
         clock={harness.clock}
+        holdLockDurationMs={20}
       />,
     );
 
     await harness.signIn();
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
     await waitFor(() => {
       expect(screen.getByTestId("waink-summary-card")).toBeInTheDocument();
     });

@@ -84,4 +84,30 @@ describe("waink-web same-origin API proxy security seam", () => {
     expect(res.headers.get("set-cookie")).toContain("HttpOnly");
     expect(await res.json()).toEqual({ authenticated: true });
   });
+
+  it("allows 2-stage progressive scan routes /api/scan/identify and /api/scan/enrich", async () => {
+    envRef.WAINK_API_ORIGIN = "https://waink-api.example.vercel.app";
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+      return new Response(JSON.stringify({ url: String(input) }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+    const identifyRes = await POST(
+      new Request("https://waink-web.vercel.app/api/scan/identify", {
+        method: "POST",
+      }),
+    );
+    expect(identifyRes.status).toBe(200);
+
+    const enrichRes = await POST(
+      new Request("https://waink-web.vercel.app/api/scan/enrich", {
+        method: "POST",
+      }),
+    );
+    expect(enrichRes.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
 });

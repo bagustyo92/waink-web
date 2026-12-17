@@ -1,9 +1,11 @@
 import type {
   ApiError,
   ApiResult,
+  EnrichCarOptions,
   ManualSearchRequest,
   RefreshCarOptions,
   ScanCarOptions,
+  ScanIdentifyResponse,
   ScanResponse,
   SessionInfo,
   WainkApiClient,
@@ -184,6 +186,42 @@ export function createWainkApiClient(
       });
     },
 
+    identifyCar(
+      idToken: string | null,
+      scanOptions: ScanCarOptions,
+    ): Promise<ApiResult<ScanIdentifyResponse>> {
+      const formData = new FormData();
+      formData.append("image", scanOptions.image, "scan.jpg");
+      if (scanOptions.forceRefresh) {
+        formData.append("forceRefresh", "true");
+      }
+
+      return executeRequest<ScanIdentifyResponse>("/api/scan/identify", {
+        method: "POST",
+        headers: buildAuthHeaders(idToken),
+        body: formData,
+        signal: scanOptions.signal,
+      });
+    },
+
+    enrichCar(
+      idToken: string | null,
+      enrichOptions: EnrichCarOptions,
+    ): Promise<ApiResult<ScanResponse>> {
+      return executeRequest<ScanResponse>("/api/scan/enrich", {
+        method: "POST",
+        headers: buildAuthHeaders(idToken, {
+          "Content-Type": "application/json",
+        }),
+        body: JSON.stringify({
+          slug: enrichOptions.slug,
+          identity: enrichOptions.identity,
+          forceRefresh: Boolean(enrichOptions.forceRefresh),
+        }),
+        signal: enrichOptions.signal,
+      });
+    },
+
     refreshCar(
       idToken: string | null,
       refreshOptions: RefreshCarOptions,
@@ -218,6 +256,7 @@ export function createWainkApiClient(
           yearStart: searchOptions.yearStart,
           yearEnd: searchOptions.yearEnd,
           bodyType: searchOptions.bodyType,
+          vehicleType: searchOptions.vehicleType ?? "car",
           forceRefresh: Boolean(searchOptions.forceRefresh),
         }),
         signal: searchOptions.signal,

@@ -1,3 +1,4 @@
+import { Analytics } from "@vercel/analytics/react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserCameraClient } from "./adapters/cameraClient";
@@ -32,5 +33,6 @@ createRoot(rootElement).render(
       imageProcessor={imageProcessor}
       carDetector={carDetector}
     />
+    <Analytics />
   </StrictMode>,
 );

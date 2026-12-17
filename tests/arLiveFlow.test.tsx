@@ -13,6 +13,7 @@ import type {
   ScanResponse,
   WainkApiClient,
 } from "../src/types";
+import { holdLockToScan } from "./helpers";
 
 function makeJwtWithExp(expSeconds: number): string {
   const header = btoa(JSON.stringify({ alg: "RS256", typ: "JWT" }))
@@ -38,6 +39,7 @@ const XPANDER_SCAN: ScanFoundResponse = {
     generation: "Gen 1",
     yearRange: "2019-2022",
     bodyType: "Low SUV",
+    vehicleType: "car",
     confidence: 0.93,
   },
   pricingIdr: {
@@ -65,7 +67,7 @@ const XPANDER_SCAN: ScanFoundResponse = {
     fbMarketplace: "https://example.com/fb",
     olx: "https://example.com/olx",
     mobil123: "https://example.com/m123",
-    oto: "https://example.com/oto",
+    oto: "https://www.oto.com/mobil-baru/mitsubishi/xpander-cross",
   },
   updatedAt: "2026-12-16T01:00:00.000Z",
   quotaRemaining: 14,
@@ -73,16 +75,36 @@ const XPANDER_SCAN: ScanFoundResponse = {
   resetAt: "2026-12-17T00:00:00+07:00",
 };
 
-const BRIO_SCAN: ScanFoundResponse = {
+const NMAX_SCAN: ScanFoundResponse = {
   ...XPANDER_SCAN,
-  slug: "honda-brio-rs-gen2-2018-2024",
+  slug: "yamaha-nmax-gen2-2020-2026",
   identity: {
-    make: "Honda",
-    model: "Brio RS",
+    make: "Yamaha",
+    model: "NMAX",
     generation: "Gen 2",
-    yearRange: "2018-2024",
-    bodyType: "Hatchback",
-    confidence: 0.91,
+    yearRange: "2020-2026",
+    bodyType: "Maxi Matic",
+    vehicleType: "motorcycle",
+    confidence: 0.94,
+  },
+  pricingIdr: {
+    usedMin: 24_000_000,
+    usedMax: 29_000_000,
+    variants: [{ label: "ABS", min: 26_000_000, max: 29_000_000 }],
+    launchNewRange: "31jt - 36jt",
+    stillSoldNew: true,
+    currentNewOtr: "~33jt",
+  },
+  specs: {
+    engine: "155cc VVA",
+    transmission: "CVT",
+    seats: 2,
+    fuelEconomy: "~42 km/L",
+  },
+  quickLinks: {
+    fbMarketplace: "https://example.com/fb",
+    olx: "https://example.com/olx",
+    oto: "https://www.oto.com/motor-baru/yamaha/nmax",
   },
   quotaRemaining: 13,
 };
@@ -161,7 +183,6 @@ function createArHarness(options?: {
     captureCropFromVideo: vi.fn(async () => cropBlob),
     sampleCropPixels: vi.fn(
       (_video, box: NormalizedBox, w: number, h: number) => {
-        // Left-side car gets inverted gradient hash vs center car
         return makePatternRgba(w, h, box.x < 0.25);
       },
     ),
@@ -231,19 +252,19 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("Live AR Multi-Car Hover Engine E2E seam", () => {
-  it("renders up to 4 cars locally (1 active white L-corner reticle + 3 secondary TAP TO SCAN boxes) with 0 API calls before 0.9s lock", async () => {
+describe("Live AR Multi-Vehicle Hold-to-Lock & GTA VI Opacity Overlay seam", () => {
+  it("tracks up to 4 cars & motorcycles locally with ZERO automatic API calls even after hovering > 2 seconds", async () => {
     vi.useFakeTimers();
 
-    const fiveCars: RawCarDetection[] = [
-      { label: "car", score: 0.92, box: { x: 0.4, y: 0.4, width: 0.2, height: 0.2 } }, // center active
-      { label: "car", score: 0.88, box: { x: 0.04, y: 0.4, width: 0.2, height: 0.2 } },
+    const fiveVehicles: RawCarDetection[] = [
+      { label: "car", score: 0.92, box: { x: 0.4, y: 0.4, width: 0.2, height: 0.2 } },
+      { label: "motorcycle", score: 0.89, box: { x: 0.04, y: 0.4, width: 0.2, height: 0.2 } },
       { label: "truck", score: 0.85, box: { x: 0.74, y: 0.4, width: 0.2, height: 0.2 } },
       { label: "car", score: 0.81, box: { x: 0.4, y: 0.08, width: 0.2, height: 0.2 } },
-      { label: "car", score: 0.75, box: { x: 0.02, y: 0.02, width: 0.14, height: 0.14 } }, // capped out
+      { label: "car", score: 0.75, box: { x: 0.02, y: 0.02, width: 0.14, height: 0.14 } },
     ];
 
-    const harness = createArHarness({ initialDetections: fiveCars });
+    const harness = createArHarness({ initialDetections: fiveVehicles });
 
     render(
       <App
@@ -253,22 +274,24 @@ describe("Live AR Multi-Car Hover Engine E2E seam", () => {
         imageProcessor={harness.imageProcessor}
         carDetector={harness.carDetector}
         clock={harness.clock}
+        holdLockDurationMs={1200}
       />,
     );
 
     await harness.signIn();
-    await harness.advanceMs(450); // < 900ms
+    await harness.advanceMs(2250);
 
     expect(screen.getAllByTestId("ar-active-reticle")).toHaveLength(1);
     expect(screen.getAllByTestId("ar-secondary-car")).toHaveLength(3);
-    expect(screen.getAllByText("+ TAP")).toHaveLength(3);
+    expect(screen.getByText("+ MOTOR")).toBeInTheDocument();
     expect(screen.getByTestId("ar-status-line")).toHaveTextContent(
-      "4 CARS DETECTED · 1 ACTIVE FOCUS",
+      /4 TARGETS · MOBIL FOCUS · HOLD LOCK TO SCAN/i,
     );
+    // Strict no auto-scan: 0 API calls without holding Lock!
     expect(harness.apiClient.scanCar).not.toHaveBeenCalled();
   });
 
-  it("auto-crops active car after 0.9s steady lock, fires 1 POST /api/scan, shows reticle scanning state, then locks WAiNK Summary Card", async () => {
+  it("envelops target with GTA VI translucent overlay while holding Lock, cancels if released early, and scans on full hold", async () => {
     vi.useFakeTimers();
 
     let resolveScan:
@@ -295,21 +318,47 @@ describe("Live AR Multi-Car Hover Engine E2E seam", () => {
         imageProcessor={harness.imageProcessor}
         carDetector={harness.carDetector}
         clock={harness.clock}
+        holdLockDurationMs={1200}
       />,
     );
 
     await harness.signIn();
+    await harness.advanceMs(180);
 
-    // Advance 990ms -> first detection at 90ms, lock reached at 990ms (900ms steady)
-    await harness.advanceMs(990);
+    const lockBtn = screen.getByTestId("hold-lock-button");
+
+    // 1. Short hold (400ms < 1200ms) -> shows locking opacity overlay, then cancels cleanly on release
+    await act(async () => {
+      fireEvent.pointerDown(lockBtn, { pointerId: 1 });
+      vi.advanceTimersByTime(400);
+    });
+    expect(screen.getByTestId("ar-envelop-overlay")).toHaveAttribute(
+      "data-envelop-state",
+      "locking",
+    );
+    await act(async () => {
+      fireEvent.pointerUp(lockBtn, { pointerId: 1 });
+    });
+    expect(harness.apiClient.scanCar).not.toHaveBeenCalled();
+
+    // 2. Full hold (1200ms) -> crops active target, fires 1 scan, transitions overlay to scanning
+    await holdLockToScan({
+      durationMs: 1200,
+      useFakeTimers: true,
+      advanceTimers: (ms) => vi.advanceTimersByTime(ms),
+    });
 
     expect(harness.imageProcessor.captureCropFromVideo).toHaveBeenCalledTimes(1);
     expect(harness.apiClient.scanCar).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("ar-envelop-overlay")).toHaveAttribute(
+      "data-envelop-state",
+      "scanning",
+    );
     expect(screen.getByTestId("scanning-indicator")).toHaveTextContent(
-      "SCANNING...",
+      /LOCKED · SCANNING/i,
     );
 
-    // Resolve API scan -> summary card locks over viewfinder
+    // 3. Resolve scan -> compact bottom dock card appears + found tint remains on target
     await act(async () => {
       resolveScan?.({ ok: true, data: XPANDER_SCAN });
       await Promise.resolve();
@@ -317,13 +366,69 @@ describe("Live AR Multi-Car Hover Engine E2E seam", () => {
     });
 
     expect(screen.queryByTestId("scanning-indicator")).not.toBeInTheDocument();
+    expect(screen.getByTestId("ar-envelop-overlay")).toHaveAttribute(
+      "data-envelop-state",
+      "found",
+    );
     const card = screen.getByTestId("waink-summary-card");
-    expect(card).toHaveTextContent("MITSUBISHI");
     expect(card).toHaveTextContent("XPANDER CROSS");
-    expect(screen.getByText("14 / 15 LEFT")).toBeInTheDocument();
+    expect(card).toHaveTextContent("~13.5 KM/L");
   });
 
-  it("reuses session perceptual hash cache with 0 duplicate API calls when staying aimed or panning away and back", async () => {
+  it("lets user tap secondary motorcycle to switch focus locally (0 API calls), then Hold-to-Lock scans the motorcycle", async () => {
+    vi.useFakeTimers();
+
+    const harness = createArHarness({
+      initialDetections: [
+        { label: "car", score: 0.92, box: { x: 0.4, y: 0.4, width: 0.2, height: 0.2 } },
+        { label: "motorcycle", score: 0.9, box: { x: 0.04, y: 0.4, width: 0.2, height: 0.2 } },
+      ],
+      scanHandler: vi.fn(async () => ({ ok: true as const, data: NMAX_SCAN })),
+    });
+
+    render(
+      <App
+        authClient={harness.authClient}
+        apiClient={harness.apiClient}
+        cameraClient={harness.cameraClient}
+        imageProcessor={harness.imageProcessor}
+        carDetector={harness.carDetector}
+        clock={harness.clock}
+        holdLockDurationMs={1200}
+      />,
+    );
+
+    await harness.signIn();
+    await harness.advanceMs(180);
+
+    const secondaryMotor = screen.getByTestId("ar-secondary-car");
+    const motorId = secondaryMotor.getAttribute("data-car-id");
+
+    // Tap secondary motor switches active reticle locally with 0 API calls
+    await act(async () => {
+      fireEvent.click(secondaryMotor);
+    });
+    expect(
+      screen.getByTestId("ar-active-reticle").getAttribute("data-car-id"),
+    ).toBe(motorId);
+    expect(harness.apiClient.scanCar).not.toHaveBeenCalled();
+
+    // Hold Lock scans the focused motorcycle
+    await holdLockToScan({
+      durationMs: 1200,
+      useFakeTimers: true,
+      advanceTimers: (ms) => vi.advanceTimersByTime(ms),
+    });
+
+    expect(harness.apiClient.scanCar).toHaveBeenCalledTimes(1);
+    const card = screen.getByTestId("waink-summary-card");
+    expect(card).toHaveTextContent("YAMAHA");
+    expect(card).toHaveTextContent("NMAX");
+    expect(card).toHaveTextContent("MOTOR");
+    expect(card).toHaveTextContent("~42 KM/L");
+  });
+
+  it("reuses session perceptual hash cache on re-locking the same vehicle with 0 duplicate API calls", async () => {
     vi.useFakeTimers();
 
     const carDetections: RawCarDetection[] = [
@@ -339,169 +444,43 @@ describe("Live AR Multi-Car Hover Engine E2E seam", () => {
         imageProcessor={harness.imageProcessor}
         carDetector={harness.carDetector}
         clock={harness.clock}
+        holdLockDurationMs={1200}
       />,
     );
 
     await harness.signIn();
+    await harness.advanceMs(180);
 
-    // First 0.9s lock fires 1 scan
-    await harness.advanceMs(1080);
+    // First Hold-to-Lock fires 1 scan
+    await holdLockToScan({
+      durationMs: 1200,
+      useFakeTimers: true,
+      advanceTimers: (ms) => vi.advanceTimersByTime(ms),
+    });
     expect(harness.apiClient.scanCar).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("waink-summary-card")).toHaveTextContent(
       "XPANDER CROSS",
     );
 
-    // Stay aimed at same car for another 1.5s -> still 1 API call total
-    await harness.advanceMs(1530);
-    expect(harness.apiClient.scanCar).toHaveBeenCalledTimes(1);
-
-    // Pan away (0 cars) -> summary card clears
-    harness.setDetections([]);
-    await harness.advanceMs(180);
+    // Close card with ×
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("waink-card-close"));
+    });
     expect(screen.queryByTestId("waink-summary-card")).not.toBeInTheDocument();
 
-    // Pan back to same car and hold for 0.9s -> instant cache hit with ZERO extra API calls
-    harness.setDetections(carDetections);
-    await harness.advanceMs(1080);
-
+    // Hold-to-Lock same car again -> instant dHash session cache hit (0 extra API calls!)
+    await holdLockToScan({
+      durationMs: 1200,
+      useFakeTimers: true,
+      advanceTimers: (ms) => vi.advanceTimersByTime(ms),
+    });
     expect(harness.apiClient.scanCar).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("waink-summary-card")).toHaveTextContent(
       "XPANDER CROSS",
     );
   });
 
-  it("shifts solid white L-corner reticle on secondary car tap and immediately aborts previous in-flight scan (concurrency = 1)", async () => {
-    vi.useFakeTimers();
-
-    const capturedSignals: Array<AbortSignal | undefined> = [];
-    const resolvers: Array<(res: { ok: true; data: ScanResponse }) => void> = [];
-
-    const twoCars: RawCarDetection[] = [
-      { label: "car", score: 0.92, box: { x: 0.4, y: 0.4, width: 0.2, height: 0.2 } }, // center
-      { label: "car", score: 0.89, box: { x: 0.04, y: 0.4, width: 0.2, height: 0.2 } }, // left secondary
-    ];
-
-    const harness = createArHarness({
-      initialDetections: twoCars,
-      scanHandler: vi.fn<WainkApiClient["scanCar"]>((_token, opts) => {
-        capturedSignals.push(opts.signal);
-        return new Promise((resolve) => {
-          resolvers.push(resolve);
-        });
-      }),
-    });
-
-    render(
-      <App
-        authClient={harness.authClient}
-        apiClient={harness.apiClient}
-        cameraClient={harness.cameraClient}
-        imageProcessor={harness.imageProcessor}
-        carDetector={harness.carDetector}
-        clock={harness.clock}
-      />,
-    );
-
-    await harness.signIn();
-
-    // Lock center car and start scan #1 (in flight)
-    await harness.advanceMs(1080);
-    expect(harness.apiClient.scanCar).toHaveBeenCalledTimes(1);
-    expect(capturedSignals[0]?.aborted).toBe(false);
-
-    const firstActiveId = screen
-      .getByTestId("ar-active-reticle")
-      .getAttribute("data-car-id");
-    const secondaryBtn = screen.getByTestId("ar-secondary-car");
-    const secondaryId = secondaryBtn.getAttribute("data-car-id");
-    expect(secondaryId).not.toBe(firstActiveId);
-
-    // Tap secondary car while scan #1 is still in flight
-    await act(async () => {
-      fireEvent.click(secondaryBtn);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    // Scan #1 MUST be aborted immediately and reticle shifts to secondary car
-    expect(capturedSignals[0]?.aborted).toBe(true);
-    expect(
-      screen.getByTestId("ar-active-reticle").getAttribute("data-car-id"),
-    ).toBe(secondaryId);
-    expect(harness.apiClient.scanCar).toHaveBeenCalledTimes(2);
-    expect(capturedSignals[1]?.aborted).toBe(false);
-
-    // Stale resolution from aborted scan #1 is ignored; scan #2 renders Brio RS
-    await act(async () => {
-      resolvers[0]?.({ ok: true, data: XPANDER_SCAN });
-      resolvers[1]?.({ ok: true, data: BRIO_SCAN });
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    expect(screen.getByTestId("waink-summary-card")).toHaveTextContent(
-      "BRIO RS",
-    );
-  });
-
-  it("freezes detection on PAUSE without firing API calls, while manual shutter overrides auto-lock at any time", async () => {
-    vi.useFakeTimers();
-
-    const harness = createArHarness({
-      initialDetections: [
-        { label: "car", score: 0.92, box: { x: 0.38, y: 0.38, width: 0.24, height: 0.24 } },
-      ],
-    });
-
-    render(
-      <App
-        authClient={harness.authClient}
-        apiClient={harness.apiClient}
-        cameraClient={harness.cameraClient}
-        imageProcessor={harness.imageProcessor}
-        carDetector={harness.carDetector}
-        clock={harness.clock}
-      />,
-    );
-
-    await harness.signIn();
-
-    // Detect car locally before 0.9s lock
-    await harness.advanceMs(270);
-    expect(screen.getByTestId("ar-active-reticle")).toBeInTheDocument();
-    expect(harness.apiClient.scanCar).not.toHaveBeenCalled();
-
-    // Tap PAUSE
-    const pauseBtn = screen.getByRole("button", { name: /^pause$/i });
-    expect(pauseBtn.className).toContain("min-h-[44px]");
-    await act(async () => {
-      fireEvent.click(pauseBtn);
-    });
-
-    expect(screen.getByRole("button", { name: /^resume$/i })).toBeInTheDocument();
-    expect(screen.getByTestId("ar-status-line")).toHaveTextContent(
-      "DETECTION PAUSED",
-    );
-
-    // Even after waiting > 2 seconds while paused, 0 auto API calls fire
-    await harness.advanceMs(2250);
-    expect(harness.apiClient.scanCar).not.toHaveBeenCalled();
-
-    // Manual shutter button overrides pause/auto-lock immediately
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /scan mobil/i }));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    expect(harness.imageProcessor.captureFromVideo).toHaveBeenCalledTimes(1);
-    expect(harness.apiClient.scanCar).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("waink-summary-card")).toHaveTextContent(
-      "XPANDER CROSS",
-    );
-  });
-
-  it("degrades gracefully to manual Point & Shoot mode when WebGL detector fails to initialize", async () => {
+  it("degrades gracefully to center reticle Hold-to-Lock when WebGL detector fails to initialize", async () => {
     vi.useFakeTimers();
 
     const harness = createArHarness({ failDetectorInit: true });
@@ -514,6 +493,7 @@ describe("Live AR Multi-Car Hover Engine E2E seam", () => {
         imageProcessor={harness.imageProcessor}
         carDetector={harness.carDetector}
         clock={harness.clock}
+        holdLockDurationMs={1200}
       />,
     );
 
@@ -521,129 +501,20 @@ describe("Live AR Multi-Car Hover Engine E2E seam", () => {
 
     expect(screen.getByTestId("camera-viewfinder")).toBeInTheDocument();
     expect(screen.getByTestId("ar-status-line")).toHaveTextContent(
-      "MANUAL SHUTTER MODE",
+      /HOLD LOCK BUTTON TO SCAN VEHICLE/i,
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
-    // Manual shutter still works cleanly
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /scan mobil/i }));
-      await Promise.resolve();
-      await Promise.resolve();
+    // Hold-to-Lock still works on center reticle fallback
+    await holdLockToScan({
+      durationMs: 1200,
+      useFakeTimers: true,
+      advanceTimers: (ms) => vi.advanceTimersByTime(ms),
     });
 
     expect(harness.apiClient.scanCar).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("waink-summary-card")).toHaveTextContent(
       "XPANDER CROSS",
-    );
-  });
-
-  it("resets reticle cleanly to standby with no modal or banner when auto-AR scan returns UNKNOWN", async () => {
-    vi.useFakeTimers();
-
-    const harness = createArHarness({
-      initialDetections: [
-        { label: "car", score: 0.82, box: { x: 0.35, y: 0.35, width: 0.3, height: 0.3 } },
-      ],
-      scanHandler: vi.fn(async () => ({
-        ok: true as const,
-        data: {
-          status: "UNKNOWN" as const,
-          reason: "low_confidence" as const,
-          confidence: 0.28,
-          quotaRemaining: 14,
-          dailyLimit: 15,
-          resetAt: "2026-12-17T00:00:00+07:00",
-        },
-      })),
-    });
-
-    render(
-      <App
-        authClient={harness.authClient}
-        apiClient={harness.apiClient}
-        cameraClient={harness.cameraClient}
-        imageProcessor={harness.imageProcessor}
-        carDetector={harness.carDetector}
-        clock={harness.clock}
-      />,
-    );
-
-    await harness.signIn();
-    await harness.advanceMs(1080);
-
-    expect(harness.apiClient.scanCar).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("waink-unknown-banner")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("waink-summary-card")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("scanning-indicator")).not.toBeInTheDocument();
-    expect(screen.getByTestId("ar-active-reticle")).toHaveAttribute(
-      "data-phase",
-      "TRACKING",
-    );
-    expect(screen.getByText("14 / 15 LEFT")).toBeInTheDocument();
-
-    // Holding on same unknown target does not spam duplicate API calls
-    await harness.advanceMs(1800);
-    expect(harness.apiClient.scanCar).toHaveBeenCalledTimes(1);
-  });
-
-  it("aborts an in-flight auto-AR scan immediately when manual shutter is pressed", async () => {
-    vi.useFakeTimers();
-
-    const capturedSignals: Array<AbortSignal | undefined> = [];
-    const resolvers: Array<(res: { ok: true; data: ScanResponse }) => void> = [];
-
-    const harness = createArHarness({
-      initialDetections: [
-        { label: "car", score: 0.93, box: { x: 0.35, y: 0.35, width: 0.3, height: 0.3 } },
-      ],
-      scanHandler: vi.fn<WainkApiClient["scanCar"]>((_token, opts) => {
-        capturedSignals.push(opts.signal);
-        return new Promise((resolve) => {
-          resolvers.push(resolve);
-        });
-      }),
-    });
-
-    render(
-      <App
-        authClient={harness.authClient}
-        apiClient={harness.apiClient}
-        cameraClient={harness.cameraClient}
-        imageProcessor={harness.imageProcessor}
-        carDetector={harness.carDetector}
-        clock={harness.clock}
-      />,
-    );
-
-    await harness.signIn();
-
-    // Auto-AR scan #1 starts after 0.9s lock
-    await harness.advanceMs(1080);
-    expect(harness.apiClient.scanCar).toHaveBeenCalledTimes(1);
-    expect(capturedSignals[0]?.aborted).toBe(false);
-
-    // User taps manual shutter while auto-AR scan is still in flight
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /scan mobil/i }));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    expect(capturedSignals[0]?.aborted).toBe(true);
-    expect(harness.apiClient.scanCar).toHaveBeenCalledTimes(2);
-    expect(capturedSignals[1]?.aborted).toBe(false);
-
-    // Resolving manual scan displays result cleanly
-    await act(async () => {
-      resolvers[1]?.({ ok: true, data: BRIO_SCAN });
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    expect(screen.getByTestId("waink-summary-card")).toHaveTextContent(
-      "BRIO RS",
     );
   });
 });

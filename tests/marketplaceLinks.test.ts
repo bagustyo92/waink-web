@@ -52,7 +52,7 @@ describe("buildMarketplaceLinks seam", () => {
     );
   });
 
-  it("preserves server-verified Oto.com / Google site search URLs and rejects unsafe or legacy broken URLs", () => {
+  it("preserves server-verified Oto.com URLs, rejects Google Search / unsafe / legacy broken URLs, and builds motorcycle links without Mobil123", () => {
     const verified = buildMarketplaceLinks(
       { make: "Toyota", model: "Kijang Innova Reborn", yearRange: "2015-2022" },
       { oto: "https://www.oto.com/mobil-baru/toyota/kijang-innova" },
@@ -60,6 +60,12 @@ describe("buildMarketplaceLinks seam", () => {
     expect(verified.oto).toBe(
       "https://www.oto.com/mobil-baru/toyota/kijang-innova",
     );
+
+    const legacyGoogle = buildMarketplaceLinks(
+      { make: "Toyota", model: "Yaris", yearRange: "2014-2017" },
+      { oto: "https://www.google.com/search?q=site%3Aoto.com+Toyota+Yaris" },
+    );
+    expect(legacyGoogle.oto).toBe("https://www.oto.com/mobil-baru/toyota/yaris");
 
     const legacyBroken = buildMarketplaceLinks(
       { make: "Toyota", model: "Yaris", yearRange: "2014-2017" },
@@ -72,6 +78,17 @@ describe("buildMarketplaceLinks seam", () => {
       { oto: "javascript:alert(1)" },
     );
     expect(unsafe.oto).toBe("https://www.oto.com/mobil-baru/toyota/yaris");
+
+    const motorLinks = buildMarketplaceLinks({
+      make: "Honda",
+      model: "Vario 160",
+      yearRange: "2022-2026",
+      vehicleType: "motorcycle",
+    });
+    expect(motorLinks.mobil123).toBeUndefined();
+    expect(motorLinks.oto).toBe("https://www.oto.com/motor-baru/honda/vario-160");
+    expect(motorLinks.fbMarketplace).toContain("Honda%20Vario%20160");
+    expect(motorLinks.olx).toContain("olx.co.id");
   });
 
   it("omits year gracefully when yearRange is empty or invalid and slugifies accented/symbol characters for OLX", () => {

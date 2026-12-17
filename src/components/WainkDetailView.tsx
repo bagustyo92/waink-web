@@ -4,6 +4,7 @@ import type { CarProfile, FeatureItem } from "../types";
 import {
   BrandWatermark,
   FeatureStatusBadge,
+  formatAvgFuelEconomy,
   formatLaunchPriceRange,
   formatUpdatedAtId,
   formatUsedPriceRange,
@@ -122,10 +123,13 @@ export function WainkDetailView({
   const [isStoryOpen, setIsStoryOpen] = useState(false);
 
   const links = buildMarketplaceLinks(profile.identity, profile.quickLinks);
+  const isMotorcycle = profile.identity.vehicleType === "motorcycle";
   const pros = profile.pros.slice(0, 2);
   const cons = profile.cons.slice(0, 2);
   const yearDisplay = formatYearRangeDisplay(profile.identity.yearRange);
+  const avgFuelDisplay = formatAvgFuelEconomy(profile.specs.fuelEconomy);
   const subtitleParts = [
+    isMotorcycle ? "MOTOR" : "MOBIL",
     profile.identity.make.toUpperCase(),
     profile.identity.generation
       ? `${profile.identity.generation.toUpperCase()}${yearDisplay ? ` (${yearDisplay})` : ""}`
@@ -279,10 +283,16 @@ export function WainkDetailView({
 
           <DetailRow label="ENGINE" value={profile.specs.engine} />
           <DetailRow label="TRANSMISSION" value={profile.specs.transmission} />
-          <DetailRow label="SEATS" value={`${profile.specs.seats} SEATS`} />
+          {!isMotorcycle && (
+            <DetailRow label="SEATS" value={`${profile.specs.seats} SEATS`} />
+          )}
           <DetailRow
-            label="FUEL ECONOMY"
-            value={profile.specs.fuelEconomy}
+            label="AVG BBM"
+            value={`${avgFuelDisplay}${
+              avgFuelDisplay !== profile.specs.fuelEconomy.trim().toUpperCase()
+                ? ` (${profile.specs.fuelEconomy})`
+                : ""
+            }`}
             hasDivider={false}
           />
         </section>
@@ -431,7 +441,9 @@ export function WainkDetailView({
             FB MARKETPLACE ↗
           </a>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div
+            className={links.mobil123 ? "grid grid-cols-2 gap-2" : "flex flex-col gap-2"}
+          >
             <a
               href={links.olx}
               target="_blank"
@@ -441,14 +453,16 @@ export function WainkDetailView({
               OLX ↗
             </a>
 
-            <a
-              href={links.mobil123}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-hud inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3 text-[13.5px] font-extrabold tracking-[0.06em] uppercase text-[var(--waink-ink-primary)] no-underline hover:bg-[var(--waink-panel-bg)]"
-            >
-              MOBIL123 ↗
-            </a>
+            {links.mobil123 && (
+              <a
+                href={links.mobil123}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-hud inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3 text-[13.5px] font-extrabold tracking-[0.06em] uppercase text-[var(--waink-ink-primary)] no-underline hover:bg-[var(--waink-panel-bg)]"
+              >
+                MOBIL123 ↗
+              </a>
+            )}
           </div>
 
           <a
@@ -457,7 +471,9 @@ export function WainkDetailView({
             rel="noopener noreferrer"
             className="font-hud inline-flex min-h-[44px] min-w-[44px] w-full items-center justify-center rounded-[var(--r-btn)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-4 text-[13.5px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-label)] no-underline hover:bg-[var(--waink-panel-bg)]"
           >
-            OTO.COM SPECS &amp; REVIEW ↗
+            {isMotorcycle
+              ? "OTO.COM MOTOR SPECS & REVIEW ↗"
+              : "OTO.COM SPECS & REVIEW ↗"}
           </a>
         </section>
 

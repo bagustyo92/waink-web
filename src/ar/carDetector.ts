@@ -8,7 +8,7 @@ export const DEFAULT_MEDIAPIPE_MODEL_URL =
 
 export const AR_DETECTION_INTERVAL_MS = 90; // ~11 fps (within 10-15 fps mobile thermal budget)
 
-const VEHICLE_CATEGORY_ALLOWLIST = ["car", "truck", "bus"];
+const VEHICLE_CATEGORY_ALLOWLIST = ["car", "truck", "bus", "motorcycle"];
 
 export interface MediaPipeCarDetectorOptions {
   wasmBaseUrl?: string;

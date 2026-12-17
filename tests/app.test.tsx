@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { createWainkApiClient } from "../src/adapters/wainkApiClient";
 import { App } from "../src/App";
+import { holdLockToScan } from "./helpers";
 import type {
   CameraClient,
   GoogleAuthClient,
@@ -415,7 +416,6 @@ describe("waink-web Auth Gate & Session seam", () => {
   });
 
   it("updates quota to 0 and displays reset timestamp on 429, and returns to Auth Gate on 401", async () => {
-    const user = userEvent.setup();
     const deps = createMockDependencies();
     const nowMs = Date.parse("2026-12-15T05:00:00Z");
     const token = makeJwtWithExp(Math.floor(nowMs / 1000) + 3600);
@@ -448,6 +448,7 @@ describe("waink-web Auth Gate & Session seam", () => {
         cameraClient={deps.cameraClient}
         imageProcessor={deps.imageProcessor}
         clock={() => nowMs}
+        holdLockDurationMs={20}
       />,
     );
 
@@ -460,7 +461,7 @@ describe("waink-web Auth Gate & Session seam", () => {
     });
 
     // Trigger 429
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
 
     await waitFor(() => {
       expect(screen.getByText("0 / 15 LEFT")).toBeInTheDocument();
@@ -470,7 +471,7 @@ describe("waink-web Auth Gate & Session seam", () => {
     });
 
     // Trigger 401 -> stops camera and returns to Auth Gate with recovery prompt
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
 
     await waitFor(() => {
       expect(screen.getByTestId("auth-gate")).toBeInTheDocument();
@@ -480,7 +481,6 @@ describe("waink-web Auth Gate & Session seam", () => {
   });
 
   it("exchanges Google ID token for HttpOnly cookie session with X-WAiNK-Client header via real WainkApiClient", async () => {
-    const user = userEvent.setup();
     const deps = createMockDependencies();
     const nowMs = Date.parse("2026-12-15T05:00:00Z");
     const idToken = makeJwtWithExp(Math.floor(nowMs / 1000) + 3600);
@@ -517,7 +517,10 @@ describe("waink-web Auth Gate & Session seam", () => {
         );
       }
 
-      if (url === "https://waink-api.vercel.app/api/scan") {
+      if (
+        url === "https://waink-api.vercel.app/api/scan" ||
+        url === "https://waink-api.vercel.app/api/scan/identify"
+      ) {
         expect(init?.method).toBe("POST");
         expect(init?.mode).toBe("cors");
         expect(init?.credentials).toBe("include");
@@ -543,6 +546,7 @@ describe("waink-web Auth Gate & Session seam", () => {
         cameraClient={deps.cameraClient}
         imageProcessor={deps.imageProcessor}
         clock={() => nowMs}
+        holdLockDurationMs={20}
       />,
     );
 
@@ -558,7 +562,7 @@ describe("waink-web Auth Gate & Session seam", () => {
       expect(screen.getByText("15 / 15 LEFT")).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
 
     await waitFor(() => {
       expect(screen.getByText("14 / 15 LEFT")).toBeInTheDocument();

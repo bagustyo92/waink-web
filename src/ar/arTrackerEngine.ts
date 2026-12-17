@@ -6,6 +6,7 @@ import type {
   ScanFoundResponse,
   ScanResponse,
   TrackedCar,
+  VehicleType,
 } from "../types";
 import {
   DEFAULT_HASH_HAMMING_THRESHOLD,
@@ -15,7 +16,7 @@ import {
 export const MAX_TRACKED_CARS = 4;
 export const STABILITY_LOCK_MS = 900;
 
-const VEHICLE_LABELS = new Set(["car", "truck", "bus"]);
+const VEHICLE_LABELS = new Set(["car", "truck", "bus", "motorcycle"]);
 const TRACK_MATCH_IOU_MIN = 0.2;
 const TRACK_MATCH_CENTER_DIST_MAX = 0.2;
 const STABILITY_IOU_MIN = 0.55;
@@ -41,6 +42,11 @@ interface InternalTrackedCar {
   id: string;
   box: NormalizedBox;
   score: number;
+  vehicleType: VehicleType;
+}
+
+function resolveVehicleType(label: string): VehicleType {
+  return label.toLowerCase() === "motorcycle" ? "motorcycle" : "car";
 }
 
 function clamp01(value: number): number {
@@ -107,12 +113,14 @@ export interface ArTrackerEngineOptions {
   stabilityLockMs?: number;
   maxTrackedCars?: number;
   hashHammingThreshold?: number;
+  autoScan?: boolean;
 }
 
 export class ArTrackerEngine {
   private readonly stabilityLockMs: number;
   private readonly maxTrackedCars: number;
   private readonly sessionCache: SessionScanCache;
+  private readonly autoScan: boolean;
 
   private phase: ArTrackerPhase = "IDLE";
   private paused = false;
@@ -130,6 +138,7 @@ export class ArTrackerEngine {
   constructor(options?: ArTrackerEngineOptions) {
     this.stabilityLockMs = options?.stabilityLockMs ?? STABILITY_LOCK_MS;
     this.maxTrackedCars = options?.maxTrackedCars ?? MAX_TRACKED_CARS;
+    this.autoScan = options?.autoScan ?? true;
     this.sessionCache = new SessionScanCache(
       options?.hashHammingThreshold ?? DEFAULT_HASH_HAMMING_THRESHOLD,
     );
@@ -140,6 +149,7 @@ export class ArTrackerEngine {
       id: car.id,
       box: car.box,
       score: car.score,
+      vehicleType: car.vehicleType,
       isActive: car.id === this.activeCarId,
       stabilityProgress: car.id === this.activeCarId ? this.stabilityProgress : 0,
     }));
@@ -172,9 +182,23 @@ export class ArTrackerEngine {
       .filter((d) => VEHICLE_LABELS.has(d.label.toLowerCase()))
       .map((d) => {
         const cleanBox = normalizeBox(d.box);
-        return cleanBox ? { box: cleanBox, score: d.score } : null;
+        return cleanBox
+          ? {
+              box: cleanBox,
+              score: d.score,
+              vehicleType: resolveVehicleType(d.label),
+            }
+          : null;
       })
-      .filter((d): d is { box: NormalizedBox; score: number } => d !== null)
+      .filter(
+        (
+          d,
+        ): d is {
+          box: NormalizedBox;
+          score: number;
+          vehicleType: VehicleType;
+        } => d !== null,
+      )
       .sort((a, b) => {
         const distDiff = distanceToCrosshair(a.box) - distanceToCrosshair(b.box);
         if (Math.abs(distDiff) > 0.02) {
@@ -242,6 +266,18 @@ export class ArTrackerEngine {
     // Same active target continues
     if (this.phase === "SCANNING" || this.phase === "RESULT_LOCKED") {
       this.stabilityProgress = 1;
+      return {
+        snapshot: this.getSnapshot(),
+        shouldAbortScan: false,
+        scanRequest: null,
+        cacheHit: null,
+      };
+    }
+
+    // Manual Hold-to-Lock mode: track locally with 0 automatic API calls
+    if (!this.autoScan) {
+      this.phase = "TRACKING";
+      this.stabilityProgress = 0;
       return {
         snapshot: this.getSnapshot(),
         shouldAbortScan: false,
@@ -350,8 +386,9 @@ export class ArTrackerEngine {
       this.activeResult = null;
     }
 
-    if (this.paused) {
+    if (this.paused || !this.autoScan) {
       this.phase = "TRACKING";
+      this.stabilityProgress = 0;
       return {
         snapshot: this.getSnapshot(),
         shouldAbortScan,
@@ -361,6 +398,55 @@ export class ArTrackerEngine {
     }
 
     return this.lockAndResolveActive(target, computeHash, shouldAbortScan);
+  }
+
+  /**
+   * Explicitly locks the currently focused target after user completes Hold-to-Lock.
+   * Returns an instant perceptual-hash cache hit or emits a scanRequest.
+   */
+  lockActiveTarget(
+    nowMs: number,
+    computeHash?: ComputeBoxHashFn,
+  ): ArEngineUpdateResult {
+    const target = this.activeCarId
+      ? this.tracked.find((c) => c.id === this.activeCarId) ?? null
+      : null;
+
+    if (!target) {
+      return {
+        snapshot: this.getSnapshot(),
+        shouldAbortScan: false,
+        scanRequest: null,
+        cacheHit: null,
+      };
+    }
+
+    const wasScanning = this.phase === "SCANNING";
+    this.pinnedCarId = target.id;
+    this.anchorBox = target.box;
+    this.stableSinceMs = nowMs;
+    this.suppressedTargetId = null;
+    this.suppressedAnchorBox = null;
+
+    return this.lockAndResolveActive(target, computeHash, wasScanning);
+  }
+
+  /**
+   * Dismisses the active result card cleanly and returns the tracker to live tracking/idle.
+   */
+  dismissResult(): ArEngineUpdateResult {
+    const wasScanning = this.phase === "SCANNING";
+    this.activeResult = null;
+    this.pinnedCarId = null;
+    this.stabilityProgress = 0;
+    this.stableSinceMs = null;
+    this.phase = this.tracked.length > 0 ? "TRACKING" : "IDLE";
+    return {
+      snapshot: this.getSnapshot(),
+      shouldAbortScan: wasScanning,
+      scanRequest: null,
+      cacheHit: null,
+    };
   }
 
   onScanResult(
@@ -558,7 +644,11 @@ export class ArTrackerEngine {
   }
 
   private matchDetectionsToTracks(
-    candidates: Array<{ box: NormalizedBox; score: number }>,
+    candidates: Array<{
+      box: NormalizedBox;
+      score: number;
+      vehicleType: VehicleType;
+    }>,
   ): InternalTrackedCar[] {
     const usedTrackIds = new Set<string>();
     const results: InternalTrackedCar[] = [];
@@ -588,6 +678,7 @@ export class ArTrackerEngine {
           id: bestPrev.id,
           box: candidate.box,
           score: candidate.score,
+          vehicleType: candidate.vehicleType,
         });
       } else {
         const id = `car-${this.nextTrackSeq}`;
@@ -596,6 +687,7 @@ export class ArTrackerEngine {
           id,
           box: candidate.box,
           score: candidate.score,
+          vehicleType: candidate.vehicleType,
         });
       }
     }

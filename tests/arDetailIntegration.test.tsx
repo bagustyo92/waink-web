@@ -4,6 +4,7 @@ import { App } from "../src/App";
 import { ArTrackerEngine } from "../src/ar/arTrackerEngine";
 import { AR_DETECTION_INTERVAL_MS } from "../src/ar/carDetector";
 import { computeSafeDHashFromRgba } from "../src/ar/perceptualHash";
+import { holdLockToScan } from "./helpers";
 import type {
   CameraClient,
   CarDetector,
@@ -212,6 +213,7 @@ describe("Ticket 03 + Ticket 04 combined AR hover, Detail pause & Refresh integr
         carDetector={carDetector}
         historyStore={historyStore}
         clock={() => currentNowMs}
+        holdLockDurationMs={1200}
       />,
     );
 
@@ -225,15 +227,21 @@ describe("Ticket 03 + Ticket 04 combined AR hover, Detail pause & Refresh integr
     expect(screen.getByTestId("camera-viewfinder")).toBeInTheDocument();
     expect(detectorInit).toHaveBeenCalledTimes(1);
 
-    // 2. Hold steady on 1 car for >= 900ms -> triggers exactly 1 auto-AR scan
-    for (let i = 0; i < 12; i += 1) {
+    // 2. Detect vehicle locally (0 auto API calls), then Hold-to-Lock triggers 1 scan
+    for (let i = 0; i < 3; i += 1) {
       currentNowMs += AR_DETECTION_INTERVAL_MS;
       await act(async () => {
         vi.advanceTimersByTime(AR_DETECTION_INTERVAL_MS);
         await Promise.resolve();
-        await Promise.resolve();
       });
     }
+    expect(scanCar).not.toHaveBeenCalled();
+
+    await holdLockToScan({
+      durationMs: 1200,
+      useFakeTimers: true,
+      advanceTimers: (ms) => vi.advanceTimersByTime(ms),
+    });
 
     expect(scanCar).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("waink-summary-card")).toHaveTextContent(
@@ -253,7 +261,7 @@ describe("Ticket 03 + Ticket 04 combined AR hover, Detail pause & Refresh integr
     expect(screen.queryByTestId("camera-viewfinder")).not.toBeInTheDocument();
     expect(stopCamera).toHaveBeenCalledTimes(1);
 
-    // Advance 2 seconds while in Detail View -> zero WebGL detect() ticks should fire!
+    // Advance while in Detail View -> zero WebGL detect() ticks should fire!
     for (let i = 0; i < 10; i += 1) {
       currentNowMs += AR_DETECTION_INTERVAL_MS;
       await act(async () => {
@@ -276,7 +284,7 @@ describe("Ticket 03 + Ticket 04 combined AR hover, Detail pause & Refresh integr
     );
     expect(historyEntries[0]?.profile.pricingIdr.usedMin).toBe(205_000_000);
 
-    // 5. Tap ← CAMERA -> camera and WebGL loop resume without re-initializing WebGL model
+    // 5. Tap ← CAMERA -> camera & WebGL loop resume, previous card is cleared (no stuck card!)
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /camera/i }));
       await Promise.resolve();
@@ -284,18 +292,24 @@ describe("Ticket 03 + Ticket 04 combined AR hover, Detail pause & Refresh integr
     });
 
     expect(screen.getByTestId("camera-viewfinder")).toBeInTheDocument();
+    expect(screen.queryByTestId("waink-summary-card")).not.toBeInTheDocument();
     expect(cameraStart).toHaveBeenCalledTimes(2);
     expect(detectorInit).toHaveBeenCalledTimes(1); // Reused warm detector!
 
-    // Advance ticks -> detector resumes, re-hovering same car serves refreshed cache (0 extra scanCar calls!)
-    for (let i = 0; i < 12; i += 1) {
+    // Advance ticks -> detector resumes, re-locking same car serves refreshed cache (0 extra scanCar calls!)
+    for (let i = 0; i < 3; i += 1) {
       currentNowMs += AR_DETECTION_INTERVAL_MS;
       await act(async () => {
         vi.advanceTimersByTime(AR_DETECTION_INTERVAL_MS);
         await Promise.resolve();
-        await Promise.resolve();
       });
     }
+
+    await holdLockToScan({
+      durationMs: 1200,
+      useFakeTimers: true,
+      advanceTimers: (ms) => vi.advanceTimersByTime(ms),
+    });
 
     expect(detectSpy.mock.calls.length).toBeGreaterThan(
       detectCountBeforeDetail,
@@ -306,7 +320,7 @@ describe("Ticket 03 + Ticket 04 combined AR hover, Detail pause & Refresh integr
     );
   });
 
-  it("does not abort an in-flight manual shutter scan when AR auto-lock ticks past 0.9s", async () => {
+  it("keeps an in-flight Hold-to-Lock scan uninterrupted while live AR frames keep ticking", async () => {
     vi.useFakeTimers();
 
     let onCredential: ((idToken: string) => void) | null = null;
@@ -384,6 +398,7 @@ describe("Ticket 03 + Ticket 04 combined AR hover, Detail pause & Refresh integr
         imageProcessor={imageProcessor}
         carDetector={carDetector}
         clock={() => currentNowMs}
+        holdLockDurationMs={1200}
       />,
     );
 
@@ -393,7 +408,7 @@ describe("Ticket 03 + Ticket 04 combined AR hover, Detail pause & Refresh integr
       await Promise.resolve();
     });
 
-    // Advance 6 ticks (~540ms) so AR is actively TRACKING (< 900ms)
+    // Advance 6 ticks (~540ms) so AR is actively TRACKING with 0 auto scans
     for (let i = 0; i < 6; i += 1) {
       currentNowMs += AR_DETECTION_INTERVAL_MS;
       await act(async () => {
@@ -403,11 +418,11 @@ describe("Ticket 03 + Ticket 04 combined AR hover, Detail pause & Refresh integr
     }
     expect(scanCar).not.toHaveBeenCalled();
 
-    // User presses manual shutter while AR is tracking
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /scan mobil/i }));
-      await Promise.resolve();
-      await Promise.resolve();
+    // User completes Hold-to-Lock
+    await holdLockToScan({
+      durationMs: 1200,
+      useFakeTimers: true,
+      advanceTimers: (ms) => vi.advanceTimersByTime(ms),
     });
     expect(scanCar).toHaveBeenCalledTimes(1);
     expect(capturedManualSignal?.aborted).toBe(false);

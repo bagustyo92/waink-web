@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ArDetectorStatus,
   ArTrackerSnapshot,
   CameraClient,
+  ScanIdentifiedResponse,
   ScanResponse,
   SessionInfo,
 } from "../types";
 import { ArOverlay, type VideoViewportMetrics } from "./ArOverlay";
 import { WainkSummaryCard } from "./WainkSummaryCard";
+
+export const HOLD_LOCK_DURATION_MS = 1200;
 
 const INITIAL_VIEWPORT: VideoViewportMetrics = {
   videoWidth: 0,
@@ -24,14 +27,16 @@ export interface CameraShellProps {
   isOffline?: boolean;
   isScanning: boolean;
   scanResult: ScanResponse | null;
+  identifiedPreview?: ScanIdentifiedResponse | null;
   arSnapshot: ArTrackerSnapshot;
   arDetectorStatus: ArDetectorStatus;
   onShutterCapture: (videoElement: HTMLVideoElement) => void;
   onTestPhotoSelect: (file: File) => void;
   onDismissUnknown: () => void;
+  onDismissResult?: () => void;
   onRetryNotice?: () => void;
   onDismissNotice?: () => void;
-  onToggleArPause: () => void;
+  onToggleArPause?: () => void;
   onSelectArCar: (carId: string) => void;
   onVideoElementChange?: (videoElement: HTMLVideoElement | null) => void;
   onSignOut: () => void;
@@ -39,26 +44,52 @@ export interface CameraShellProps {
   onOpenHistory?: () => void;
   onOpenSearch?: () => void;
   historyCount?: number;
+  holdLockDurationMs?: number;
 }
 
-function formatArStatusLine(
-  detectorStatus: ArDetectorStatus,
-  snapshot: ArTrackerSnapshot,
-): string {
-  if (detectorStatus === "fallback") {
-    return "MANUAL SHUTTER MODE";
+function formatArStatusLine(params: {
+  detectorStatus: ArDetectorStatus;
+  snapshot: ArTrackerSnapshot;
+  isLocking: boolean;
+  lockProgress: number;
+  isScanning: boolean;
+  isEnriching: boolean;
+}): string {
+  const {
+    detectorStatus,
+    snapshot,
+    isLocking,
+    lockProgress,
+    isScanning,
+    isEnriching,
+  } = params;
+
+  if (isEnriching) {
+    return "TARGET IDENTIFIED · LOADING MARKET DATA...";
   }
-  if (snapshot.paused) {
-    return "DETECTION PAUSED";
+  if (isScanning) {
+    return "TARGET LOCKED · ANALYZING VEHICLE...";
+  }
+  if (isLocking) {
+    const pct = Math.min(100, Math.round(lockProgress * 100));
+    return `LOCKING TARGET... ${pct}% (TAHAN)`;
+  }
+  if (detectorStatus === "fallback") {
+    return "HOLD LOCK BUTTON TO SCAN VEHICLE";
   }
   if (detectorStatus === "loading") {
-    return "LOADING AR DETECTOR...";
+    return "LOADING AR DETECTOR... · HOLD TO LOCK READY";
   }
   if (snapshot.cars.length > 0) {
-    const noun = snapshot.cars.length === 1 ? "CAR" : "CARS";
-    return `${snapshot.cars.length} ${noun} DETECTED · 1 ACTIVE FOCUS`;
+    const active = snapshot.cars.find((c) => c.isActive);
+    const kind = active?.vehicleType === "motorcycle" ? "MOTOR" : "MOBIL";
+    const countLabel =
+      snapshot.cars.length === 1
+        ? `1 ${kind} TARGET`
+        : `${snapshot.cars.length} TARGETS · ${kind} FOCUS`;
+    return `${countLabel} · HOLD LOCK TO SCAN`;
   }
-  return "LIVE AR READY · POINT AT CAR";
+  return "AIM AT MOBIL / MOTOR · HOLD LOCK TO SCAN";
 }
 
 function SearchIcon() {
@@ -77,6 +108,28 @@ function SearchIcon() {
   );
 }
 
+function TargetLockIcon({ active }: { active: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className={`h-6 w-6 fill-none stroke-current transition-transform duration-150 ${
+        active ? "scale-90" : "scale-100"
+      }`}
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 8V5a1 1 0 0 1 1-1h3" />
+      <path d="M16 4h3a1 1 0 0 1 1 1v3" />
+      <path d="M20 16v3a1 1 0 0 1-1 1h-3" />
+      <path d="M8 20H5a1 1 0 0 1-1-1v-3" />
+      <circle cx="12" cy="12" r="3.2" />
+      <path d="M12 6.5v1.5M12 16v1.5M6.5 12H8M16 12h1.5" />
+    </svg>
+  );
+}
+
 export function CameraShell({
   session,
   cameraClient,
@@ -85,20 +138,22 @@ export function CameraShell({
   isOffline = false,
   isScanning,
   scanResult,
+  identifiedPreview = null,
   arSnapshot,
   arDetectorStatus,
   onShutterCapture,
   onTestPhotoSelect,
   onDismissUnknown,
+  onDismissResult,
   onRetryNotice,
   onDismissNotice,
-  onToggleArPause,
   onSelectArCar,
   onVideoElementChange,
   onOpenDetail,
   onOpenHistory,
   onOpenSearch,
   historyCount,
+  holdLockDurationMs = HOLD_LOCK_DURATION_MS,
 }: CameraShellProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -106,6 +161,30 @@ export function CameraShell({
   const [cameraAttempt, setCameraAttempt] = useState(0);
   const [viewport, setViewport] =
     useState<VideoViewportMetrics>(INITIAL_VIEWPORT);
+
+  // Hold-to-Lock interaction state
+  const [isLocking, setIsLocking] = useState(false);
+  const [lockProgress, setLockProgress] = useState(0);
+  const holdStartRef = useRef<number | null>(null);
+  const holdRafRef = useRef<number | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const holdCompletedRef = useRef(false);
+
+  const cancelHoldLock = useCallback(() => {
+    holdStartRef.current = null;
+    if (holdRafRef.current !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(holdRafRef.current);
+      holdRafRef.current = null;
+    }
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    setIsLocking(false);
+    setLockProgress(0);
+  }, []);
+
+  useEffect(() => () => cancelHoldLock(), [cancelHoldLock]);
 
   useEffect(() => {
     const videoEl = videoRef.current;
@@ -174,13 +253,83 @@ export function CameraShell({
     };
   }, [cameraClient, cameraAttempt]);
 
-  const isExhausted = session.quotaRemaining <= 0;
-  const showCenterScanningPill = isScanning && arSnapshot.phase !== "SCANNING";
-  const arStatusLine = formatArStatusLine(arDetectorStatus, arSnapshot);
-
-  const handleShutterClick = () => {
+  const completeHoldLock = useCallback(() => {
+    if (holdCompletedRef.current) {
+      return;
+    }
+    holdCompletedRef.current = true;
+    cancelHoldLock();
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      navigator.vibrate([20, 30, 35]);
+    }
     if (videoRef.current) {
       onShutterCapture(videoRef.current);
+    }
+  }, [cancelHoldLock, onShutterCapture]);
+
+  const startHoldLock = useCallback(() => {
+    if (isScanning || !videoRef.current) {
+      return;
+    }
+    cancelHoldLock();
+    holdCompletedRef.current = false;
+    const startTs = performance.now();
+    holdStartRef.current = startTs;
+    setIsLocking(true);
+    setLockProgress(0.05);
+
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      navigator.vibrate(12);
+    }
+
+    const tick = () => {
+      if (holdStartRef.current === null) {
+        return;
+      }
+      const elapsed = performance.now() - holdStartRef.current;
+      const nextProgress = Math.min(1, elapsed / holdLockDurationMs);
+      setLockProgress(nextProgress);
+      if (nextProgress >= 1) {
+        completeHoldLock();
+        return;
+      }
+      holdRafRef.current = requestAnimationFrame(tick);
+    };
+
+    if (typeof requestAnimationFrame === "function") {
+      holdRafRef.current = requestAnimationFrame(tick);
+    }
+
+    // Reliable timer guard (ensures completion even when RAF is throttled or in tests)
+    holdTimerRef.current = window.setTimeout(() => {
+      if (holdStartRef.current !== null) {
+        completeHoldLock();
+      }
+    }, holdLockDurationMs);
+  }, [cancelHoldLock, completeHoldLock, holdLockDurationMs, isScanning]);
+
+  const handleLockPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    startHoldLock();
+  };
+
+  const handleLockPointerEnd = () => {
+    if (!holdCompletedRef.current) {
+      cancelHoldLock();
+    }
+  };
+
+  const handleLockKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if ((e.key === " " || e.key === "Enter") && !e.repeat && !isLocking) {
+      e.preventDefault();
+      startHoldLock();
+    }
+  };
+
+  const handleLockKeyUp = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === " " || e.key === "Enter") {
+      e.preventDefault();
+      handleLockPointerEnd();
     }
   };
 
@@ -191,6 +340,25 @@ export function CameraShell({
       onTestPhotoSelect(file);
     }
   };
+
+  const isExhausted = session.quotaRemaining <= 0;
+  const isEnriching = Boolean(identifiedPreview) && scanResult?.status !== "FOUND";
+  const hasVisibleCard =
+    (scanResult?.status === "FOUND" && !isScanning) || isEnriching;
+  const arStatusLine = formatArStatusLine({
+    detectorStatus: arDetectorStatus,
+    snapshot: arSnapshot,
+    isLocking,
+    lockProgress,
+    isScanning: isScanning && !isEnriching,
+    isEnriching,
+  });
+
+  // SVG ring circumference for 68px lock button (radius = 30)
+  const ringRadius = 30;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringDashOffset =
+    ringCircumference * (1 - (isScanning ? 1 : lockProgress));
 
   return (
     <main
@@ -207,24 +375,41 @@ export function CameraShell({
         className="absolute inset-0 h-full w-full object-cover"
       />
 
-      {/* Responsive GTA 6 WAiNK AR Overlay (multi-car dashed + 1 solid white L-corner reticle) */}
+      {/* Tap empty viewfinder backdrop to dismiss open summary card */}
+      {hasVisibleCard && onDismissResult && (
+        <button
+          type="button"
+          data-testid="viewfinder-dismiss-backdrop"
+          aria-label="Ketuk area kamera untuk menutup kartu"
+          onClick={onDismissResult}
+          className="absolute inset-0 z-[4] cursor-default bg-transparent"
+        />
+      )}
+
+      {/* Responsive GTA 6 WAiNK AR Overlay with GTA VI translucent gradient envelop */}
       <ArOverlay
         cars={arSnapshot.cars}
         phase={arSnapshot.phase}
         paused={arSnapshot.paused}
+        lockProgress={lockProgress}
+        isLocking={isLocking}
+        isScanning={isScanning}
+        hasResult={hasVisibleCard}
         viewport={viewport}
         onSelectCar={onSelectArCar}
       />
 
-      {/* Slim Anti-Slop Top HUD Strip (unobtrusive gradient scrim, zero heavy mismatched boxes) */}
+      {/* Slim Anti-Slop Top HUD Strip */}
       <header className="relative z-10 flex items-center justify-between gap-2 bg-gradient-to-b from-black/60 via-black/25 to-transparent px-3.5 pt-[max(12px,env(safe-area-inset-top))] pb-3">
         <div className="flex min-w-0 items-center gap-2 rounded-[var(--r-hud)] bg-black/45 px-2.5 py-1.5 backdrop-blur-[4px]">
           <span
             aria-hidden="true"
             className={`h-2 w-2 shrink-0 rounded-full ${
-              arSnapshot.paused || arDetectorStatus === "fallback"
-                ? "bg-[var(--waink-amber)]"
-                : "bg-[var(--waink-green)]"
+              isLocking || isScanning
+                ? "bg-[#a78bfa]"
+                : arDetectorStatus === "fallback"
+                  ? "bg-[var(--waink-amber)]"
+                  : "bg-[var(--waink-green)]"
             }`}
           />
           <span className="font-hud hud-text-legible text-[12.5px] font-bold tracking-[0.07em] uppercase text-[var(--waink-ink-primary)]">
@@ -248,7 +433,7 @@ export function CameraShell({
           <button
             type="button"
             onClick={onOpenSearch}
-            aria-label="Cari mobil manual"
+            aria-label="Cari mobil atau motor manual"
             className="font-hud inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[var(--r-btn)] border border-white/15 bg-black/45 px-3 text-[12px] font-bold tracking-[0.06em] uppercase text-[var(--waink-ink-primary)] backdrop-blur-[4px] hover:bg-[var(--waink-header-bg)]"
           >
             <SearchIcon />
@@ -257,41 +442,30 @@ export function CameraShell({
         )}
       </header>
 
-      {/* Center Overlay Slot: Manual Scanning Indicator / GTA 6 WAiNK Summary Card / Non-Intrusive UNKNOWN & Notices */}
-      <div className="pointer-events-none relative z-10 mx-auto flex w-full max-w-[360px] flex-col items-center gap-2.5 px-3">
-        {showCenterScanningPill && (
-          <div
-            data-testid="scanning-indicator"
-            role="status"
-            aria-live="polite"
-            className="pointer-events-auto flex items-center gap-2 rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 py-2"
-          >
-            <span
-              aria-hidden="true"
-              className="h-2 w-2 animate-pulse rounded-full bg-[var(--waink-amber)]"
-            />
-            <span className="font-hud text-[13px] font-bold tracking-[0.08em] uppercase text-[var(--waink-ink-primary)]">
-              SCANNING CAR...
-            </span>
-          </div>
-        )}
-
-        {!isScanning && scanResult?.status === "FOUND" && (
+      {/* Bottom Dock Overlay Slot — keeps center viewfinder & locked vehicle 100% unobstructed */}
+      <div className="pointer-events-none relative z-10 mx-auto mt-auto flex w-full max-w-[368px] flex-col items-center gap-2 px-3 pb-1">
+        {hasVisibleCard && (
           <div className="pointer-events-auto flex w-full justify-center">
             <WainkSummaryCard
-              key={`${scanResult.slug}:${scanResult.updatedAt}`}
-              result={scanResult}
+              key={
+                scanResult?.status === "FOUND"
+                  ? `${scanResult.slug}:${scanResult.updatedAt}`
+                  : identifiedPreview?.slug ?? "enriching"
+              }
+              result={scanResult?.status === "FOUND" ? scanResult : null}
+              identifiedPreview={identifiedPreview}
               onOpenDetail={onOpenDetail}
+              onClose={onDismissResult}
             />
           </div>
         )}
 
-        {!isScanning && scanResult?.status === "UNKNOWN" && (
+        {!isScanning && !isEnriching && scanResult?.status === "UNKNOWN" && (
           <div
             data-testid="waink-unknown-banner"
             role="status"
             aria-live="polite"
-            className="pointer-events-auto flex w-full max-w-[336px] items-center justify-between gap-2 rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 py-2"
+            className="pointer-events-auto flex w-full max-w-[352px] items-center justify-between gap-2 rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 py-2"
           >
             <div className="flex min-w-0 items-center gap-2.5">
               <span
@@ -300,8 +474,8 @@ export function CameraShell({
               >
                 ?
               </span>
-              <p className="font-hud truncate text-[13px] font-bold tracking-[0.05em] uppercase text-[var(--waink-ink-label)]">
-                MOBIL TIDAK TERDETEKSI · ARAHKAN KE BODI MOBIL
+              <p className="font-hud truncate text-[12.5px] font-bold tracking-[0.05em] uppercase text-[var(--waink-ink-label)]">
+                KENDARAAN TIDAK TERDETEKSI · ARAHKAN KE MOBIL / MOTOR
               </p>
             </div>
             <button
@@ -320,11 +494,11 @@ export function CameraShell({
             data-testid="offline-banner"
             role="status"
             aria-live="polite"
-            className="pointer-events-auto flex w-full max-w-[336px] items-center justify-between gap-2 rounded-[var(--r-hud)] border border-[var(--waink-amber)] bg-[var(--waink-header-bg)] px-3.5 py-2.5 text-[12px] text-[var(--waink-ink-primary)]"
+            className="pointer-events-auto flex w-full max-w-[352px] items-center justify-between gap-2 rounded-[var(--r-hud)] border border-[var(--waink-amber)] bg-[var(--waink-header-bg)] px-3.5 py-2.5 text-[12px] text-[var(--waink-ink-primary)]"
           >
             <span>
               Koneksi internet terputus. Sambungkan kembali untuk memindai
-              mobil.
+              kendaraan.
             </span>
           </div>
         )}
@@ -333,7 +507,7 @@ export function CameraShell({
           <div
             data-testid="camera-error-banner"
             role="status"
-            className="pointer-events-auto flex w-full max-w-[336px] flex-col gap-2.5 rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-panel-bg)] px-3.5 py-3 text-center text-[12.5px] text-[var(--waink-ink-label)]"
+            className="pointer-events-auto flex w-full max-w-[352px] flex-col gap-2.5 rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-panel-bg)] px-3.5 py-3 text-center text-[12.5px] text-[var(--waink-ink-label)]"
           >
             <p className="m-0">{cameraError}</p>
             <div className="flex flex-wrap items-center justify-center gap-2">
@@ -358,7 +532,7 @@ export function CameraShell({
         {noticeMessage && (
           <div
             role="alert"
-            className="pointer-events-auto flex w-full max-w-[336px] flex-col gap-2.5 rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 py-3 text-center text-[12.5px] text-[var(--waink-ink-primary)]"
+            className="pointer-events-auto flex w-full max-w-[352px] flex-col gap-2.5 rounded-[var(--r-hud)] border border-[var(--waink-border-subtle)] bg-[var(--waink-header-bg)] px-3.5 py-3 text-center text-[12.5px] text-[var(--waink-ink-primary)]"
           >
             <p className="m-0">{noticeMessage}</p>
             {(noticeCanRetry || onDismissNotice) && (
@@ -387,10 +561,10 @@ export function CameraShell({
         )}
       </div>
 
-      {/* Symmetric 3-Column Bottom Controls — Shutter strictly dead-center (anti-slop mobile balance) */}
-      <footer className="relative z-10 flex flex-col gap-2 bg-gradient-to-t from-black/70 via-black/30 to-transparent px-3.5 pt-4 pb-[max(16px,env(safe-area-inset-bottom))]">
+      {/* Symmetric 3-Column Bottom Controls: HISTORY · [HOLD TO LOCK] · FOTO */}
+      <footer className="relative z-10 flex flex-col gap-1.5 bg-gradient-to-t from-black/75 via-black/35 to-transparent px-3.5 pt-3 pb-[max(14px,env(safe-area-inset-bottom))]">
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-          <div className="flex min-w-0 items-center justify-start gap-1.5">
+          <div className="flex min-w-0 items-center justify-start">
             <input
               ref={fileInputRef}
               type="file"
@@ -403,44 +577,91 @@ export function CameraShell({
               <button
                 type="button"
                 onClick={onOpenHistory}
-                className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-white/15 bg-black/50 px-2.5 text-[12px] font-bold tracking-[0.05em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
+                className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-white/15 bg-black/50 px-3 text-[12px] font-bold tracking-[0.05em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
               >
                 HISTORY
                 {historyCount && historyCount > 0 ? ` (${historyCount})` : ""}
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-white/15 bg-black/50 px-2.5 text-[12px] font-bold tracking-[0.05em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
-            >
-              FOTO
-            </button>
           </div>
 
-          <div className="flex shrink-0 justify-center">
+          {/* Center Tactical Hold-to-Lock Target Button */}
+          <div className="flex shrink-0 flex-col items-center">
             <button
               type="button"
-              aria-label="Scan mobil"
-              onClick={handleShutterClick}
-              className="flex h-14 w-14 cursor-pointer items-center justify-center rounded-full border-[2.5px] border-[var(--waink-ink-primary)] bg-transparent p-1 transition-opacity active:opacity-75"
+              data-testid="hold-lock-button"
+              aria-label="Tahan untuk lock dan scan kendaraan"
+              disabled={isScanning}
+              onPointerDown={handleLockPointerDown}
+              onPointerUp={handleLockPointerEnd}
+              onPointerLeave={handleLockPointerEnd}
+              onPointerCancel={handleLockPointerEnd}
+              onKeyDown={handleLockKeyDown}
+              onKeyUp={handleLockKeyUp}
+              onContextMenu={(e) => e.preventDefault()}
+              className={`relative flex h-[68px] w-[68px] touch-none select-none cursor-pointer items-center justify-center rounded-full bg-black/55 text-[var(--waink-ink-primary)] backdrop-blur-[4px] transition-transform ${
+                isLocking ? "scale-95" : "scale-100"
+              } disabled:cursor-wait disabled:opacity-80`}
             >
-              <span className="h-10 w-10 rounded-full bg-[var(--waink-ink-primary)]" />
+              {/* Circular Lock Progress Ring */}
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 68 68"
+                className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
+              >
+                <defs>
+                  <linearGradient
+                    id="waink-lock-ring-grad"
+                    x1="0%"
+                    y1="0%"
+                    x2="100%"
+                    y2="100%"
+                  >
+                    <stop offset="0%" stopColor="#60a5fa" />
+                    <stop offset="50%" stopColor="#a78bfa" />
+                    <stop offset="100%" stopColor="#f472b6" />
+                  </linearGradient>
+                </defs>
+                <circle
+                  cx="34"
+                  cy="34"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.28)"
+                  strokeWidth="3"
+                />
+                <circle
+                  cx="34"
+                  cy="34"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="url(#waink-lock-ring-grad)"
+                  strokeWidth="3.5"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringDashOffset}
+                />
+              </svg>
+
+              <span
+                className={`flex h-12 w-12 items-center justify-center rounded-full border transition-colors ${
+                  isLocking || isScanning
+                    ? "border-[#a78bfa]/70 bg-[#a78bfa]/25 text-white"
+                    : "border-white/25 bg-[var(--waink-header-bg)]/90 text-white"
+                }`}
+              >
+                <TargetLockIcon active={isLocking || isScanning} />
+              </span>
             </button>
           </div>
 
           <div className="flex min-w-0 items-center justify-end">
             <button
               type="button"
-              aria-pressed={arSnapshot.paused}
-              onClick={onToggleArPause}
-              className={`font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border px-3 text-[12px] font-bold tracking-[0.05em] uppercase transition-colors ${
-                arSnapshot.paused
-                  ? "border-[var(--waink-amber)] bg-[var(--waink-header-bg)] text-[var(--waink-amber)]"
-                  : "border-white/15 bg-black/50 text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
-              }`}
+              onClick={() => fileInputRef.current?.click()}
+              className="font-hud min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--r-btn)] border border-white/15 bg-black/50 px-3 text-[12px] font-bold tracking-[0.05em] uppercase text-[var(--waink-ink-label)] hover:bg-[var(--waink-header-bg)]"
             >
-              {arSnapshot.paused ? "RESUME" : "PAUSE"}
+              FOTO
             </button>
           </div>
         </div>

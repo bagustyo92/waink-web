@@ -179,7 +179,7 @@ describe("WAiNK v2.2 Features (Persistent Session, Manual Search, Rating, Other 
     });
 
     // Open Manual Search from slim top bar
-    await user.click(screen.getByRole("button", { name: /cari mobil manual/i }));
+    await user.click(screen.getByRole("button", { name: /cari/i }));
     const modal = screen.getByTestId("manual-search-modal");
     const input = within(modal).getByRole("searchbox");
     await user.type(input, "Yaris");
@@ -263,9 +263,13 @@ describe("WAiNK v2.2 Features (Persistent Session, Manual Search, Rating, Other 
     expect(screen.getByTestId("scanning-indicator")).toHaveTextContent("SCANNING...");
   });
 
-  it("searches Indonesian car catalog accurately and parses custom queries safely", () => {
+  it("searches Indonesian car & motorcycle catalog accurately and parses custom queries safely", () => {
     const innovaMatches = searchIndonesiaCatalog("innova reborn");
     expect(innovaMatches[0]?.model).toBe("Kijang Innova Reborn");
+
+    const motorMatches = searchIndonesiaCatalog("nmax", 10, "motorcycle");
+    expect(motorMatches[0]?.model).toBe("NMAX");
+    expect(motorMatches[0]?.vehicleType).toBe("motorcycle");
 
     const custom = parseCustomCarQuery("Subaru WRX 2023");
     expect(custom).toEqual({
@@ -275,6 +279,18 @@ describe("WAiNK v2.2 Features (Persistent Session, Manual Search, Rating, Other 
       yearStart: 2021,
       yearEnd: 2025,
       bodyType: "Mobil",
+      vehicleType: "car",
+    });
+
+    const customMotor = parseCustomCarQuery("Yamaha XSR 155 2024");
+    expect(customMotor).toEqual({
+      make: "Yamaha",
+      model: "XSR 155",
+      generation: "Gen 1",
+      yearStart: 2022,
+      yearEnd: 2026,
+      bodyType: "Motor",
+      vehicleType: "motorcycle",
     });
   });
 });

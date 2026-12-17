@@ -27,12 +27,15 @@ export interface PriceVariant {
   max: number;
 }
 
+export type VehicleType = "car" | "motorcycle";
+
 export interface CarIdentity {
   make: string;
   model: string;
   generation: string;
   yearRange: string;
   bodyType: string;
+  vehicleType?: VehicleType;
   confidence: number;
 }
 
@@ -55,7 +58,7 @@ export interface CarSpecs {
 export interface QuickLinks {
   fbMarketplace: string;
   olx: string;
-  mobil123: string;
+  mobil123?: string;
   oto: string;
 }
 
@@ -93,6 +96,12 @@ export interface ScanFoundResponse extends CarProfile, QuotaSnapshot {
   refreshCooldownSeconds?: number;
 }
 
+export interface ScanIdentifiedResponse extends QuotaSnapshot {
+  status: "IDENTIFIED";
+  slug: string;
+  identity: CarIdentity;
+}
+
 export interface ScanUnknownResponse extends QuotaSnapshot {
   status: "UNKNOWN";
   reason: "not_a_car" | "low_confidence";
@@ -100,6 +109,18 @@ export interface ScanUnknownResponse extends QuotaSnapshot {
 }
 
 export type ScanResponse = ScanFoundResponse | ScanUnknownResponse;
+
+export type ScanIdentifyResponse =
+  | ScanFoundResponse
+  | ScanIdentifiedResponse
+  | ScanUnknownResponse;
+
+export interface EnrichCarOptions {
+  slug: string;
+  identity: CarIdentity;
+  forceRefresh?: boolean;
+  signal?: AbortSignal;
+}
 
 export interface ScanCarOptions {
   image: Blob;
@@ -135,6 +156,7 @@ export interface ManualSearchRequest {
   yearStart: number;
   yearEnd: number;
   bodyType: string;
+  vehicleType?: VehicleType;
   forceRefresh?: boolean;
   signal?: AbortSignal;
 }
@@ -147,6 +169,14 @@ export interface WainkApiClient {
   scanCar(
     idToken: string | null,
     options: ScanCarOptions,
+  ): Promise<ApiResult<ScanResponse>>;
+  identifyCar?(
+    idToken: string | null,
+    options: ScanCarOptions,
+  ): Promise<ApiResult<ScanIdentifyResponse>>;
+  enrichCar?(
+    idToken: string | null,
+    options: EnrichCarOptions,
   ): Promise<ApiResult<ScanResponse>>;
   refreshCar?(
     idToken: string | null,
@@ -235,6 +265,7 @@ export interface TrackedCar {
   id: string;
   box: NormalizedBox;
   score: number;
+  vehicleType?: VehicleType;
   isActive: boolean;
   stabilityProgress: number;
 }

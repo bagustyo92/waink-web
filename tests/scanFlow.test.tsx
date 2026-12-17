@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { createWainkApiClient } from "../src/adapters/wainkApiClient";
 import { App } from "../src/App";
+import { holdLockToScan } from "./helpers";
 import type {
   CameraClient,
   GoogleAuthClient,
@@ -167,7 +168,7 @@ function createScanHarness(overrides?: {
 }
 
 describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
-  it("captures from manual shutter, renders GTA 6 WAiNK Summary Card Page 1, and toggles to Page 2 via ● ○ dots and swipe", async () => {
+  it("captures from Hold-to-Lock, renders Compact WAiNK Summary Card Page 1 with AVG BBM, toggles to Page 2, and closes cleanly with ×", async () => {
     const user = userEvent.setup();
     const harness = createScanHarness();
 
@@ -178,13 +179,14 @@ describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
         cameraClient={harness.cameraClient}
         imageProcessor={harness.imageProcessor}
         clock={harness.clock}
+        holdLockDurationMs={20}
       />,
     );
 
     const token = await harness.signIn();
 
-    // Tap manual shutter
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    // Hold tactical Lock button to scan
+    await holdLockToScan();
 
     await waitFor(() => {
       expect(screen.getByTestId("waink-summary-card")).toBeInTheDocument();
@@ -203,14 +205,14 @@ describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
     expect(card).toHaveTextContent("XPANDER CROSS");
     expect(screen.getByTestId("waink-brand-watermark")).toBeInTheDocument();
 
-    // Page 1 (Default): USED RANGE, NEW STATUS (green icon), YEAR / ERA
+    // Page 1 (Default): USED RANGE, AVG BBM, YEAR / STATUS (green icon)
     expect(card).toHaveTextContent("USED RANGE");
     expect(card).toHaveTextContent("RP 195 – 245 JT");
-    expect(card).toHaveTextContent("NEW STATUS");
-    expect(card).toHaveTextContent("SOLD NEW");
+    expect(card).toHaveTextContent("AVG BBM");
+    expect(card).toHaveTextContent("~13.5 KM/L");
+    expect(card).toHaveTextContent("YEAR / STATUS");
+    expect(card).toHaveTextContent("2019 – 2022 · SOLD NEW");
     expect(screen.getByTestId("status-icon-sold-new")).toBeInTheDocument();
-    expect(card).toHaveTextContent("YEAR / ERA");
-    expect(card).toHaveTextContent("2019 – 2022 · 92%");
 
     // Toggle to Page 2 via pagination dot
     await user.click(screen.getByRole("tab", { name: /spesifikasi/i }));
@@ -226,11 +228,15 @@ describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
 
     // Swipe right on card body returns to Page 1
     const cardBody = screen.getByTestId("waink-card-body");
-    fireEvent.pointerDown(cardBody, { clientX: 100, pointerId: 1 });
-    fireEvent.pointerUp(cardBody, { clientX: 180, pointerId: 1 });
+    fireEvent.pointerDown(cardBody, { clientX: 100, clientY: 100, pointerId: 1 });
+    fireEvent.pointerUp(cardBody, { clientX: 180, clientY: 100, pointerId: 1 });
 
     expect(card).toHaveTextContent("USED RANGE");
     expect(card).toHaveTextContent("SOLD NEW");
+
+    // Close button (×) dismisses card cleanly (fixes stuck card bug)
+    await user.click(screen.getByTestId("waink-card-close"));
+    expect(screen.queryByTestId("waink-summary-card")).not.toBeInTheDocument();
   });
 
   it("supports test photo upload and renders red DISCONTINUED status icon cleanly", async () => {
@@ -294,11 +300,12 @@ describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
         cameraClient={harness.cameraClient}
         imageProcessor={harness.imageProcessor}
         clock={harness.clock}
+        holdLockDurationMs={20}
       />,
     );
 
     await harness.signIn();
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
 
     await waitFor(() => {
       expect(screen.getByTestId("waink-unknown-banner")).toBeInTheDocument();
@@ -317,9 +324,9 @@ describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows scanning indicator while in flight and sends multipart FormData via real WainkApiClient", async () => {
-    const user = userEvent.setup();
-    let resolveScanFetch: ((res: Response) => void) | null = null;
+  it("shows scanning indicator, renders 2-stage progressive skeleton card on IDENTIFIED, then populates full card via /api/scan/enrich", async () => {
+    let resolveIdentifyFetch: ((res: Response) => void) | null = null;
+    let resolveEnrichFetch: ((res: Response) => void) | null = null;
 
     const fetchSpy = vi.fn<typeof fetch>((input, init) => {
       const url = String(input);
@@ -340,7 +347,7 @@ describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
         );
       }
 
-      if (url === "https://waink-api.vercel.app/api/scan") {
+      if (url === "https://waink-api.vercel.app/api/scan/identify") {
         expect(init?.method).toBe("POST");
         expect(init?.mode).toBe("cors");
         expect(init?.credentials).toBe("include");
@@ -349,7 +356,14 @@ describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
         expect(bodyForm.get("image")).toBeInstanceOf(Blob);
 
         return new Promise<Response>((resolve) => {
-          resolveScanFetch = resolve;
+          resolveIdentifyFetch = resolve;
+        });
+      }
+
+      if (url === "https://waink-api.vercel.app/api/scan/enrich") {
+        expect(init?.method).toBe("POST");
+        return new Promise<Response>((resolve) => {
+          resolveEnrichFetch = resolve;
         });
       }
 
@@ -369,37 +383,60 @@ describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
         cameraClient={harness.cameraClient}
         imageProcessor={harness.imageProcessor}
         clock={harness.clock}
+        holdLockDurationMs={20}
       />,
     );
 
     await harness.signIn();
-
-    const scanClickPromise = user.click(
-      screen.getByRole("button", { name: /scan mobil/i }),
-    );
+    await holdLockToScan();
 
     await waitFor(() => {
       expect(screen.getByTestId("scanning-indicator")).toBeInTheDocument();
     });
 
+    // Stage 1 resolves -> card appears immediately with Make/Model while enriching!
     await act(async () => {
-      resolveScanFetch?.(
+      resolveIdentifyFetch?.(
+        new Response(
+          JSON.stringify({
+            status: "IDENTIFIED",
+            slug: SAMPLE_FOUND_SOLD_NEW.slug,
+            identity: SAMPLE_FOUND_SOLD_NEW.identity,
+            quotaRemaining: 15,
+            dailyLimit: 15,
+            resetAt: "2026-12-16T00:00:00+07:00",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    });
+
+    await waitFor(() => {
+      const card = screen.getByTestId("waink-summary-card");
+      expect(card).toHaveAttribute("data-progressive-stage", "enriching");
+      expect(card).toHaveTextContent("XPANDER CROSS");
+    });
+
+    // Stage 2 resolves -> full price & AVG BBM populate cleanly
+    await act(async () => {
+      resolveEnrichFetch?.(
         new Response(JSON.stringify(SAMPLE_FOUND_SOLD_NEW), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         }),
       );
     });
-    await scanClickPromise;
 
     await waitFor(() => {
-      expect(screen.getByTestId("waink-summary-card")).toBeInTheDocument();
+      const card = screen.getByTestId("waink-summary-card");
+      expect(card).toHaveAttribute("data-progressive-stage", "found");
+      expect(card).toHaveTextContent("RP 195 – 245 JT");
+      expect(card).toHaveTextContent("~13.5 KM/L");
     });
     expect(screen.queryByTestId("scanning-indicator")).not.toBeInTheDocument();
   });
 
   it("handles 413 payload too large errors gracefully with inline alert", async () => {
-    const user = userEvent.setup();
     const fetchSpy = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.endsWith("/api/session") || url.endsWith("/api/auth/login")) {
@@ -435,11 +472,12 @@ describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
         cameraClient={harness.cameraClient}
         imageProcessor={harness.imageProcessor}
         clock={harness.clock}
+        holdLockDurationMs={20}
       />,
     );
 
     await harness.signIn();
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
 
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(/1\.5\s*mb|terlalu besar/i);
@@ -469,11 +507,12 @@ describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
         cameraClient={harness.cameraClient}
         imageProcessor={harness.imageProcessor}
         clock={harness.clock}
+        holdLockDurationMs={20}
       />,
     );
 
     await harness.signIn();
-    await user.click(screen.getByRole("button", { name: /scan mobil/i }));
+    await holdLockToScan();
 
     await waitFor(() => {
       expect(screen.getByTestId("scanning-indicator")).toBeInTheDocument();

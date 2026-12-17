@@ -1,9 +1,8 @@
-import type { CarIdentity, QuickLinks } from "../types";
+import type { CarIdentity, QuickLinks, VehicleType } from "../types";
 
 const SAFE_OTO_PREFIXES = [
   "https://www.oto.com/",
   "https://oto.com/",
-  "https://www.google.com/search?",
 ] as const;
 
 const MODEL_SUFFIX_NOISE = new Set([
@@ -59,34 +58,39 @@ export function isSafeOtoUrl(url: string | null | undefined): url is string {
   if (!url || typeof url !== "string") {
     return false;
   }
-  // Reject legacy broken /mobil-bekas?q= links so older history upgrades cleanly
+  // Reject legacy broken /mobil-bekas?q= links and any Google Search fallback URLs
   if (url.startsWith("https://www.oto.com/mobil-bekas?q=")) {
     return false;
   }
   return SAFE_OTO_PREFIXES.some((prefix) => url.startsWith(prefix));
 }
 
-function buildFallbackOtoUrl(make: string, model: string): string {
+function buildFallbackOtoUrl(
+  make: string,
+  model: string,
+  vehicleType: VehicleType = "car",
+): string {
   const makeSlug = slugifyAscii(make);
   const fullModelSlug = slugifyAscii(model);
   const parts = fullModelSlug.split("-").filter(Boolean);
   const strippedParts = parts.filter((part) => !MODEL_SUFFIX_NOISE.has(part));
   const modelSlug =
     strippedParts.length > 0 ? strippedParts.join("-") : fullModelSlug;
+  const section = vehicleType === "motorcycle" ? "motor-baru" : "mobil-baru";
 
   if (makeSlug && modelSlug) {
-    return `https://www.oto.com/mobil-baru/${makeSlug}/${modelSlug}`;
+    return `https://www.oto.com/${section}/${makeSlug}/${modelSlug}`;
   }
-  const fallbackQuery = encodeURIComponent(
-    `site:oto.com ${make} ${model} spesifikasi review`.trim(),
-  );
-  return `https://www.google.com/search?q=${fallbackQuery}`;
+  const fallbackQuery = encodeURIComponent(`${make} ${model}`.trim());
+  return `https://www.oto.com/search?q=${fallbackQuery}`;
 }
 
 export function buildMarketplaceLinks(
-  identity: Pick<CarIdentity, "make" | "model" | "yearRange">,
+  identity: Pick<CarIdentity, "make" | "model" | "yearRange" | "vehicleType">,
   existingQuickLinks?: Partial<QuickLinks> | null,
 ): QuickLinks {
+  const vehicleType: VehicleType = identity.vehicleType ?? "car";
+  const isMotorcycle = vehicleType === "motorcycle";
   const yearMid = computeYearMid(identity.yearRange);
   const query = [
     identity.make.trim(),
@@ -102,12 +106,16 @@ export function buildMarketplaceLinks(
   const olxSlug = slugifyAscii(query);
   const verifiedOto = isSafeOtoUrl(existingQuickLinks?.oto)
     ? existingQuickLinks.oto
-    : buildFallbackOtoUrl(identity.make, identity.model);
+    : buildFallbackOtoUrl(identity.make, identity.model, vehicleType);
 
   return {
     fbMarketplace: `https://www.facebook.com/marketplace/jakarta/search/?query=${encodedQuery}`,
     olx: `https://www.olx.co.id/items/q-${encodeURIComponent(olxSlug)}`,
-    mobil123: `https://www.mobil123.com/mobil-dijual/indonesia?keyword=${encodedQuery}`,
+    ...(isMotorcycle
+      ? {}
+      : {
+          mobil123: `https://www.mobil123.com/mobil-dijual/indonesia?keyword=${encodedQuery}`,
+        }),
     oto: verifiedOto,
   };
 }

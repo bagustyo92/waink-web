@@ -62,6 +62,50 @@ export function formatYearEra(yearRange: string, confidence: number): string {
 }
 
 /**
+ * Normalizes a fuel economy string into a compact average display, e.g.:
+ * "12-15 km/L" -> "AVG ~13.5 KM/L"
+ * "~42 km/L" -> "AVG ~42 KM/L"
+ * "10 km/liter" -> "AVG 10 KM/L"
+ */
+export function formatAvgFuelEconomy(raw: string): string {
+  const cleaned = raw.trim();
+  if (!cleaned) {
+    return "—";
+  }
+
+  // If already mentions kWh or charge (EV), keep compact uppercase
+  if (/kwh|charge|cas|listrik/i.test(cleaned)) {
+    return cleaned.toUpperCase();
+  }
+
+  // Match range like "12-15 km/L" or "12 - 15 km/liter"
+  const rangeMatch =
+    /(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)\s*km\s*\/\s*(?:l|liter)/i.exec(
+      cleaned,
+    );
+  if (rangeMatch?.[1] && rangeMatch[2]) {
+    const low = Number.parseFloat(rangeMatch[1].replace(",", "."));
+    const high = Number.parseFloat(rangeMatch[2].replace(",", "."));
+    if (Number.isFinite(low) && Number.isFinite(high)) {
+      const avg = (low + high) / 2;
+      const avgText = Number.isInteger(avg) ? String(avg) : avg.toFixed(1);
+      return `~${avgText} KM/L`;
+    }
+  }
+
+  // Match single value like "~10 km/L" or "10 km/liter"
+  const singleMatch = /~?\s*(\d+(?:[.,]\d+)?)\s*km\s*\/\s*(?:l|liter)/i.exec(
+    cleaned,
+  );
+  if (singleMatch?.[1]) {
+    const val = singleMatch[1].replace(",", ".");
+    return `~${val} KM/L`;
+  }
+
+  return cleaned.toUpperCase();
+}
+
+/**
  * Formats an ISO date timestamp into Indonesian short date in WIB (UTC+7),
  * e.g. "2026-12-15T05:00:00.000Z" -> "15 Des 2026".
  */

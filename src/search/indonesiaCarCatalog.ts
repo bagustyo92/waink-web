@@ -1,3 +1,5 @@
+import type { VehicleType } from "../types";
+
 export interface CatalogCarEntry {
   id: string;
   make: string;
@@ -7,6 +9,7 @@ export interface CatalogCarEntry {
   yearStart: number;
   yearEnd: number;
   bodyType: string;
+  vehicleType?: VehicleType;
   keywords?: string[];
 }
 
@@ -132,6 +135,39 @@ export const INDONESIA_CAR_CATALOG: readonly CatalogCarEntry[] = [
   { id: "bmw-3-series-g20", make: "BMW", model: "3 Series", generation: "Gen 7", nickname: "G20 320i / 330i", yearStart: 2019, yearEnd: 2026, bodyType: "Sedan", keywords: ["g20", "320i", "330i"] },
   { id: "mercedes-c-class-w205", make: "Mercedes-Benz", model: "C-Class", generation: "Gen 4", nickname: "W205 C200 / C300", yearStart: 2015, yearEnd: 2021, bodyType: "Sedan", keywords: ["mercy", "w205", "c200", "c300"] },
   { id: "mercedes-c-class-w206", make: "Mercedes-Benz", model: "C-Class", generation: "Gen 5", nickname: "W206 C200 / C300", yearStart: 2022, yearEnd: 2026, bodyType: "Sedan", keywords: ["mercy", "w206", "c200", "c300"] },
+
+  // --- Popular Indonesian Motorcycles ---
+  // Honda Motor
+  { id: "honda-beat-gen5", make: "Honda", model: "BeAT", generation: "Gen 5", nickname: "CBS / Deluxe / Street", yearStart: 2020, yearEnd: 2026, bodyType: "Matic 110cc", vehicleType: "motorcycle", keywords: ["motor", "matic", "beat"] },
+  { id: "honda-vario-125", make: "Honda", model: "Vario 125", generation: "Gen 3", nickname: "eSP / ISS", yearStart: 2018, yearEnd: 2026, bodyType: "Matic 125cc", vehicleType: "motorcycle", keywords: ["motor", "matic", "vario"] },
+  { id: "honda-vario-160", make: "Honda", model: "Vario 160", generation: "Gen 1", nickname: "CBS / ABS", yearStart: 2022, yearEnd: 2026, bodyType: "Matic 160cc", vehicleType: "motorcycle", keywords: ["motor", "matic", "vario"] },
+  { id: "honda-pcx-160", make: "Honda", model: "PCX 160", generation: "Gen 3", nickname: "CBS / ABS / RoadSync", yearStart: 2021, yearEnd: 2026, bodyType: "Maxi Matic", vehicleType: "motorcycle", keywords: ["motor", "matic", "pcx"] },
+  { id: "honda-adv-160", make: "Honda", model: "ADV 160", generation: "Gen 2", nickname: "CBS / ABS", yearStart: 2022, yearEnd: 2026, bodyType: "Adventure Matic", vehicleType: "motorcycle", keywords: ["motor", "matic", "adv"] },
+  { id: "honda-scoopy-gen5", make: "Honda", model: "Scoopy", generation: "Gen 5", nickname: "Stylish / Prestige", yearStart: 2020, yearEnd: 2026, bodyType: "Retro Matic", vehicleType: "motorcycle", keywords: ["motor", "matic", "scoopy"] },
+  { id: "honda-stylo-160", make: "Honda", model: "Stylo 160", generation: "Gen 1", nickname: "CBS / ABS", yearStart: 2024, yearEnd: 2026, bodyType: "Retro Matic", vehicleType: "motorcycle", keywords: ["motor", "matic", "stylo"] },
+  { id: "honda-cbr150r", make: "Honda", model: "CBR150R", generation: "Gen 4", nickname: "K45R USD", yearStart: 2021, yearEnd: 2026, bodyType: "Sport Fairing", vehicleType: "motorcycle", keywords: ["motor", "sport", "cbr"] },
+  { id: "honda-crf150l", make: "Honda", model: "CRF150L", generation: "Gen 1", yearStart: 2018, yearEnd: 2026, bodyType: "Trail", vehicleType: "motorcycle", keywords: ["motor", "trail", "crf"] },
+
+  // Yamaha Motor
+  { id: "yamaha-nmax-gen2", make: "Yamaha", model: "NMAX", generation: "Gen 2", nickname: "Connected / Neo / Turbo", yearStart: 2020, yearEnd: 2026, bodyType: "Maxi Matic", vehicleType: "motorcycle", keywords: ["motor", "matic", "nmax", "155"] },
+  { id: "yamaha-aerox-155", make: "Yamaha", model: "Aerox 155", generation: "Gen 2", nickname: "Connected / Alpha", yearStart: 2020, yearEnd: 2026, bodyType: "Sport Matic", vehicleType: "motorcycle", keywords: ["motor", "matic", "aerox"] },
+  { id: "yamaha-fazzio", make: "Yamaha", model: "Fazzio", generation: "Gen 1", nickname: "Hybrid Neo / Lux", yearStart: 2022, yearEnd: 2026, bodyType: "Retro Matic", vehicleType: "motorcycle", keywords: ["motor", "matic", "fazzio"] },
+  { id: "yamaha-grand-filano", make: "Yamaha", model: "Grand Filano", generation: "Gen 1", nickname: "Hybrid Connected", yearStart: 2023, yearEnd: 2026, bodyType: "Retro Matic", vehicleType: "motorcycle", keywords: ["motor", "matic", "filano"] },
+  { id: "yamaha-xmax-250", make: "Yamaha", model: "XMAX 250", generation: "Gen 2", nickname: "Connected / Tech Max", yearStart: 2023, yearEnd: 2026, bodyType: "Maxi Matic 250cc", vehicleType: "motorcycle", keywords: ["motor", "matic", "xmax"] },
+  { id: "yamaha-r15-v4", make: "Yamaha", model: "R15", generation: "Gen 4", nickname: "Connected / R15M", yearStart: 2022, yearEnd: 2026, bodyType: "Sport Fairing", vehicleType: "motorcycle", keywords: ["motor", "sport", "r15"] },
+  { id: "yamaha-mx-king", make: "Yamaha", model: "MX King 150", generation: "Gen 2", yearStart: 2019, yearEnd: 2026, bodyType: "Bebek Sport", vehicleType: "motorcycle", keywords: ["motor", "bebek", "mx king"] },
+
+  // Kawasaki, Suzuki, Vespa & Electric Motorbikes
+  { id: "kawasaki-ninja-250", make: "Kawasaki", model: "Ninja 250", generation: "Gen 2", nickname: "FI / ABS", yearStart: 2018, yearEnd: 2026, bodyType: "Sport Fairing", vehicleType: "motorcycle", keywords: ["motor", "sport", "ninja"] },
+  { id: "kawasaki-zx25r", make: "Kawasaki", model: "Ninja ZX-25R", generation: "Gen 1", nickname: "4-Silinder", yearStart: 2020, yearEnd: 2026, bodyType: "Sport 4-Silinder", vehicleType: "motorcycle", keywords: ["motor", "sport", "zx25r"] },
+  { id: "kawasaki-klx-150", make: "Kawasaki", model: "KLX 150", generation: "Gen 2", nickname: "S / SE / SM", yearStart: 2019, yearEnd: 2026, bodyType: "Trail", vehicleType: "motorcycle", keywords: ["motor", "trail", "klx"] },
+  { id: "kawasaki-w175", make: "Kawasaki", model: "W175", generation: "Gen 1", nickname: "SE / Cafe / TR", yearStart: 2018, yearEnd: 2026, bodyType: "Retro Classic", vehicleType: "motorcycle", keywords: ["motor", "retro", "w175"] },
+  { id: "suzuki-satria-f150", make: "Suzuki", model: "Satria F150", generation: "Gen 3", nickname: "FI", yearStart: 2016, yearEnd: 2026, bodyType: "Underbone", vehicleType: "motorcycle", keywords: ["motor", "satria", "fu"] },
+  { id: "suzuki-burgman-125", make: "Suzuki", model: "Burgman Street 125EX", generation: "Gen 1", yearStart: 2023, yearEnd: 2026, bodyType: "Matic 125cc", vehicleType: "motorcycle", keywords: ["motor", "matic", "burgman"] },
+  { id: "vespa-sprint-150", make: "Vespa", model: "Sprint 150", generation: "Gen 1", nickname: "i-get ABS / S", yearStart: 2018, yearEnd: 2026, bodyType: "Retro Scooter", vehicleType: "motorcycle", keywords: ["motor", "vespa", "sprint"] },
+  { id: "vespa-primavera-150", make: "Vespa", model: "Primavera 150", generation: "Gen 1", nickname: "i-get ABS", yearStart: 2018, yearEnd: 2026, bodyType: "Retro Scooter", vehicleType: "motorcycle", keywords: ["motor", "vespa", "primavera"] },
+  { id: "alva-cervo", make: "Alva", model: "Cervo", generation: "Gen 1", nickname: "Boost Charge", yearStart: 2023, yearEnd: 2026, bodyType: "Motor Listrik", vehicleType: "motorcycle", keywords: ["motor", "listrik", "ev", "alva"] },
+  { id: "polytron-fox-r", make: "Polytron", model: "Fox-R", generation: "Gen 1", yearStart: 2023, yearEnd: 2026, bodyType: "Motor Listrik", vehicleType: "motorcycle", keywords: ["motor", "listrik", "ev", "polytron"] },
 ];
 
 function normalizeSearchText(raw: string): string {
@@ -143,25 +179,57 @@ function normalizeSearchText(raw: string): string {
     .trim();
 }
 
+export type CatalogVehicleFilter = "all" | VehicleType;
+
 export function searchIndonesiaCatalog(
   rawQuery: string,
   limit = 12,
+  vehicleFilter: CatalogVehicleFilter = "all",
 ): CatalogCarEntry[] {
+  const pool =
+    vehicleFilter === "all"
+      ? INDONESIA_CAR_CATALOG
+      : INDONESIA_CAR_CATALOG.filter(
+          (item) => (item.vehicleType ?? "car") === vehicleFilter,
+        );
+
   const normalized = normalizeSearchText(rawQuery);
   if (!normalized) {
     // Popular Indonesian quick-picks when query is empty
-    return INDONESIA_CAR_CATALOG.filter((item) =>
-      [
-        "toyota-yaris-gen2",
-        "toyota-innova-reborn",
-        "toyota-avanza-gen3",
-        "honda-brio-gen2",
-        "honda-hrv-gen3",
-        "mitsubishi-xpander",
-        "mitsubishi-pajero-gen3",
-        "byd-atto-3",
-      ].includes(item.id),
-    );
+    const popularIds =
+      vehicleFilter === "motorcycle"
+        ? [
+            "yamaha-nmax-gen2",
+            "honda-vario-160",
+            "honda-pcx-160",
+            "honda-beat-gen5",
+            "yamaha-aerox-155",
+            "honda-scoopy-gen5",
+            "vespa-sprint-150",
+            "kawasaki-ninja-250",
+          ]
+        : vehicleFilter === "car"
+          ? [
+              "toyota-yaris-gen2",
+              "toyota-innova-reborn",
+              "toyota-avanza-gen3",
+              "honda-brio-gen2",
+              "honda-hrv-gen3",
+              "mitsubishi-xpander",
+              "mitsubishi-pajero-gen3",
+              "byd-atto-3",
+            ]
+          : [
+              "toyota-yaris-gen2",
+              "toyota-innova-reborn",
+              "honda-brio-gen2",
+              "mitsubishi-xpander",
+              "yamaha-nmax-gen2",
+              "honda-vario-160",
+              "honda-pcx-160",
+              "vespa-sprint-150",
+            ];
+    return pool.filter((item) => popularIds.includes(item.id));
   }
 
   const tokens = normalized.split(" ").filter(Boolean);
@@ -171,7 +239,7 @@ export function searchIndonesiaCatalog(
 
   const scored: Array<{ entry: CatalogCarEntry; score: number }> = [];
 
-  for (const entry of INDONESIA_CAR_CATALOG) {
+  for (const entry of pool) {
     const haystack = normalizeSearchText(
       [
         entry.make,
@@ -179,6 +247,7 @@ export function searchIndonesiaCatalog(
         entry.generation,
         entry.nickname ?? "",
         entry.bodyType,
+        entry.vehicleType === "motorcycle" ? "motor motorcycle" : "mobil car",
         ...(entry.keywords ?? []),
       ].join(" "),
     );
@@ -220,7 +289,27 @@ export interface ParsedCustomCarQuery {
   yearStart: number;
   yearEnd: number;
   bodyType: string;
+  vehicleType?: VehicleType;
 }
+
+const KNOWN_MOTORCYCLE_MAKES = new Set([
+  "yamaha",
+  "kawasaki",
+  "vespa",
+  "ducati",
+  "ktm",
+  "triumph",
+  "harley-davidson",
+  "royal enfield",
+  "alva",
+  "polytron",
+  "gesits",
+  "benelli",
+  "aprilia",
+  "piaggio",
+  "tvs",
+  "bajaj",
+]);
 
 const KNOWN_MAKES = [
   "Toyota",
@@ -228,6 +317,13 @@ const KNOWN_MAKES = [
   "Mitsubishi",
   "Daihatsu",
   "Suzuki",
+  "Yamaha",
+  "Kawasaki",
+  "Vespa",
+  "Alva",
+  "Polytron",
+  "Ducati",
+  "KTM",
   "Hyundai",
   "Wuling",
   "BYD",
@@ -260,7 +356,10 @@ const KNOWN_MAKES = [
   "Volvo",
 ] as const;
 
-export function parseCustomCarQuery(raw: string): ParsedCustomCarQuery | null {
+export function parseCustomCarQuery(
+  raw: string,
+  preferredVehicleType?: VehicleType,
+): ParsedCustomCarQuery | null {
   const cleaned = raw.replace(/[^A-Za-z0-9 .\-/&+]/g, " ").replace(/\s+/g, " ").trim();
   if (cleaned.length < 3) {
     return null;
@@ -280,13 +379,19 @@ export function parseCustomCarQuery(raw: string): ParsedCustomCarQuery | null {
     if (!model) {
       return null;
     }
+    const vehicleType: VehicleType =
+      preferredVehicleType ??
+      (KNOWN_MOTORCYCLE_MAKES.has(matchedMake.toLowerCase())
+        ? "motorcycle"
+        : "car");
     return {
       make: matchedMake,
       model,
       generation: "Gen 1",
       yearStart: Math.max(1985, year - 2),
       yearEnd: Math.min(2026, year + 2),
-      bodyType: "Mobil",
+      bodyType: vehicleType === "motorcycle" ? "Motor" : "Mobil",
+      vehicleType,
     };
   }
 
@@ -297,12 +402,16 @@ export function parseCustomCarQuery(raw: string): ParsedCustomCarQuery | null {
 
   const make = parts[0]!;
   const model = parts.slice(1).join(" ");
+  const vehicleType: VehicleType =
+    preferredVehicleType ??
+    (KNOWN_MOTORCYCLE_MAKES.has(make.toLowerCase()) ? "motorcycle" : "car");
   return {
     make: make.charAt(0).toUpperCase() + make.slice(1),
     model,
     generation: "Gen 1",
     yearStart: Math.max(1985, year - 2),
     yearEnd: Math.min(2026, year + 2),
-    bodyType: "Mobil",
+    bodyType: vehicleType === "motorcycle" ? "Motor" : "Mobil",
+    vehicleType,
   };
 }
