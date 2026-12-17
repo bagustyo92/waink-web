@@ -13,6 +13,8 @@ import {
 export interface WainkSummaryCardProps {
   result?: ScanFoundResponse | null;
   identifiedPreview?: ScanIdentifiedResponse | null;
+  enrichError?: string | null;
+  onRetryEnrich?: () => void;
   onOpenDetail?: () => void;
   onClose?: () => void;
 }
@@ -66,6 +68,8 @@ function KeyValueRow({
 export function WainkSummaryCard({
   result = null,
   identifiedPreview = null,
+  enrichError = null,
+  onRetryEnrich,
   onOpenDetail,
   onClose,
 }: WainkSummaryCardProps) {
@@ -79,6 +83,7 @@ export function WainkSummaryCard({
   }
 
   const isEnriching = !result && Boolean(identifiedPreview);
+  const hasEnrichError = isEnriching && Boolean(enrichError);
   const isMotorcycle = identity.vehicleType === "motorcycle";
   const vehicleBadge = isMotorcycle ? "MOTOR" : "MOBIL";
   const yearDisplay = formatYearRangeDisplay(identity.yearRange);
@@ -128,14 +133,26 @@ export function WainkSummaryCard({
   return (
     <section
       data-testid="waink-summary-card"
-      data-progressive-stage={isEnriching ? "enriching" : "found"}
+      data-progressive-stage={
+        hasEnrichError ? "enrich-error" : isEnriching ? "enriching" : "found"
+      }
       aria-label={`Ringkasan ${identity.make} ${identity.model}`}
       className="mx-auto w-full max-w-[352px] select-none"
     >
       {/* Compact Top Utility Strip: Pagination Dots (● ○) + DETAIL ↗ + Close (×) */}
       <div className="mb-1 flex items-center justify-between gap-1">
-        <span className="font-mono-code hud-text-legible rounded-[var(--r-hud)] bg-black/55 px-2 py-0.5 text-[10px] font-bold tracking-[0.07em] uppercase text-[var(--waink-ink-label)]">
-          {isEnriching ? "MEMUAT HARGA & BBM..." : `${vehicleBadge} LOCKED`}
+        <span
+          className={`font-mono-code hud-text-legible rounded-[var(--r-hud)] bg-black/55 px-2 py-0.5 text-[10px] font-bold tracking-[0.07em] uppercase ${
+            hasEnrichError
+              ? "text-[var(--waink-amber)]"
+              : "text-[var(--waink-ink-label)]"
+          }`}
+        >
+          {hasEnrichError
+            ? "GAGAL MUAT HARGA"
+            : isEnriching
+              ? "MEMUAT HARGA & BBM..."
+              : `${vehicleBadge} LOCKED`}
         </span>
 
         <div className="flex items-center gap-0.5">
@@ -249,7 +266,32 @@ export function WainkSummaryCard({
             !isEnriching && onOpenDetail ? "cursor-pointer" : ""
           }`}
         >
-          {isEnriching ? (
+          {hasEnrichError ? (
+            <div
+              role="alert"
+              data-testid="waink-enrich-error"
+              className="flex flex-col gap-2 px-3 py-2.5"
+            >
+              <KeyValueRow
+                label="YEAR / ERA"
+                value={yearDisplay}
+                hasDivider={false}
+              />
+              <p className="m-0 text-center text-[11.5px] leading-snug text-[var(--waink-ink-label)]">
+                {enrichError}
+              </p>
+              {onRetryEnrich && (
+                <button
+                  type="button"
+                  data-testid="waink-retry-enrich"
+                  onClick={onRetryEnrich}
+                  className="font-hud min-h-[38px] w-full cursor-pointer rounded-[var(--r-btn)] bg-[var(--waink-ink-primary)] px-3 text-[11.5px] font-extrabold tracking-[0.07em] uppercase text-[var(--waink-screen-bg)] hover:opacity-90"
+                >
+                  COBA MUAT ULANG HARGA
+                </button>
+              )}
+            </div>
+          ) : isEnriching ? (
             <div role="tabpanel" aria-label="Memuat harga dan BBM">
               <KeyValueRow label="USED RANGE" loading />
               <KeyValueRow label="AVG BBM" loading />

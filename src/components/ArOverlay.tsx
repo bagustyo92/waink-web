@@ -126,12 +126,14 @@ export function ArOverlay({
           <VehicleEnvelopFill
             lockProgress={lockProgress}
             isLocking={isLocking}
-            isScanning={effectiveScanning}
-            hasResult={hasResult}
+            isScanning={effectiveScanning && !hasResult}
+            hasResult={false}
           />
           <div
             className={`absolute inset-0 ${
-              effectiveScanning || isLocking ? "waink-bracket-breathe" : ""
+              (effectiveScanning && !hasResult) || isLocking
+                ? "waink-bracket-breathe"
+                : ""
             }`}
           >
             <span className="absolute top-0 left-0 h-6 w-6 border-t-[2.5px] border-l-[2.5px] border-[var(--waink-reticle)]" />
@@ -153,7 +155,7 @@ export function ArOverlay({
             </div>
           )}
 
-          {effectiveScanning && (
+          {effectiveScanning && !hasResult && (
             <div
               data-testid="scanning-indicator"
               role="status"

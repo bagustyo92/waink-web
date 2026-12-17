@@ -12,8 +12,14 @@ import {
   DHASH_SAMPLE_HEIGHT,
   DHASH_SAMPLE_WIDTH,
 } from "./ar/perceptualHash";
+import { withRequestTimeout } from "./adapters/requestTimeout";
 import { parseJwtExpMs } from "./auth/jwtExp";
 import { createBrowserImageProcessor } from "./capture/imageProcessor";
+import {
+  type LockFrame,
+  LockFrameBuffer,
+  releaseLockFrame,
+} from "./capture/lockFrameBuffer";
 import { AuthGate } from "./components/AuthGate";
 import { CameraShell } from "./components/CameraShell";
 import { ManualSearchModal } from "./components/ManualSearchModal";
@@ -40,13 +46,22 @@ import type {
   RawCarDetection,
   ScanHistoryEntry,
   ScanHistoryStore,
+  ScanFoundResponse,
   ScanIdentifiedResponse,
+  ScanIdentifyResponse,
   ScanResponse,
   SessionInfo,
   WainkApiClient,
 } from "./types";
 
 const SILENT_REFRESH_BUFFER_MS = 5 * 60 * 1000; // Refresh 5 minutes before 1-hour expiry (Bearer fallback)
+
+// Safety nets for flaky mobile networks; server-side model timeouts normally answer well before these
+const IDENTIFY_TIMEOUT_MS = 25_000;
+const ENRICH_TIMEOUT_MS = 18_000;
+
+// Local history younger than this skips Stage 2 entirely (measured from the price data, not the last view)
+const LOCAL_PROFILE_FRESH_MS = 24 * 60 * 60 * 1000;
 
 const INITIAL_AR_SNAPSHOT: ArTrackerSnapshot = {
   phase: "IDLE",
@@ -67,12 +82,39 @@ export interface AppProps {
   holdLockDurationMs?: number;
 }
 
+/** "locked" = Hold-to-Lock on a tracked vehicle, "manual" = center reticle or FOTO upload */
+type ScanOrigin = "manual" | "locked";
+
+interface ScanImages {
+  scan: Blob;
+  /** Full uncropped frame for the optional IG Story card */
+  story: Blob | null;
+}
+
 interface ExecuteScanParams {
-  origin: "manual" | "auto";
-  prepareImage: () => Promise<Blob>;
-  prepareStoryFrame?: () => Promise<Blob | null>;
+  origin: ScanOrigin;
+  prepareImages: () => Promise<ScanImages>;
   arTargetId?: string;
   arHash?: string | null;
+}
+
+/** A committed scan whose photo is already captured, so the camera is no longer needed */
+interface CommittedScan {
+  origin: ScanOrigin;
+  images: ScanImages;
+  arTargetId?: string;
+  arHash?: string | null;
+}
+
+interface ScanRun {
+  controller: AbortController;
+  sequence: number;
+  generation: number;
+}
+
+interface EnrichFailure {
+  message: string;
+  canRetry: boolean;
 }
 
 function isAuthRejectionCode(code: ApiErrorCode): boolean {
@@ -154,6 +196,9 @@ export function App({
   const [scanResult, setScanResult] = useState<ScanResponse | null>(null);
   const [identifiedPreview, setIdentifiedPreview] =
     useState<ScanIdentifiedResponse | null>(null);
+  const [enrichFailure, setEnrichFailure] = useState<EnrichFailure | null>(
+    null,
+  );
   const [authError, setAuthError] = useState<string | null>(null);
   const [shellNotice, setShellNotice] = useState<string | null>(null);
   const [shellNoticeCanRetry, setShellNoticeCanRetry] = useState(false);
@@ -203,11 +248,15 @@ export function App({
   const sessionGenerationRef = useRef(0);
   const scanSequenceRef = useRef(0);
   const scanAbortRef = useRef<AbortController | null>(null);
-  const inFlightOriginRef = useRef<"manual" | "auto" | null>(null);
+  const inFlightOriginRef = useRef<ScanOrigin | null>(null);
   const refreshAbortRef = useRef<AbortController | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
-  const lastResultOriginRef = useRef<"manual" | "auto" | null>(null);
   const lastFailedScanRef = useRef<ExecuteScanParams | null>(null);
+  const pendingEnrichRef = useRef<{
+    scan: CommittedScan;
+    preview: ScanIdentifiedResponse;
+  } | null>(null);
+  const lockFramesRef = useRef(new LockFrameBuffer());
   const videoElementRef = useRef<HTMLVideoElement | null>(null);
   // Manual Hold-to-Lock mode: local AR detects & highlights vehicles with 0 automatic API calls
   const arEngineRef = useRef(new ArTrackerEngine({ autoScan: false }));
@@ -246,13 +295,21 @@ export function App({
     setCapturedPhotoUrl(nextUrl);
   }, []);
 
+  const clearEnrichState = useCallback(() => {
+    pendingEnrichRef.current = null;
+    setIdentifiedPreview(null);
+    setEnrichFailure(null);
+  }, []);
+
   const cancelInFlightScan = useCallback(() => {
     scanSequenceRef.current += 1;
     scanAbortRef.current?.abort();
     scanAbortRef.current = null;
     inFlightOriginRef.current = null;
     setIsScanning(false);
-  }, []);
+    // A cancelled scan must never leave a card stuck on "loading"
+    clearEnrichState();
+  }, [clearEnrichState]);
 
   const cancelInFlightRefresh = useCallback(() => {
     refreshAbortRef.current?.abort();
@@ -272,7 +329,7 @@ export function App({
       cancelInFlightRefresh();
       cancelInFlightSearch();
       arEngineRef.current.resetSession();
-      lastResultOriginRef.current = null;
+      lockFramesRef.current.clear();
       lastCapturedBlobRef.current = null;
       revokeCapturedPhotoUrl();
       setArSnapshot(arEngineRef.current.getSnapshot());
@@ -284,7 +341,6 @@ export function App({
       setUsesCookieSession(false);
       setSession(null);
       setScanResult(null);
-      setIdentifiedPreview(null);
       setSelectedProfile(null);
       setActiveView("camera");
       setShellNotice(null);
@@ -357,6 +413,7 @@ export function App({
       cancelInFlightScan();
       cancelInFlightRefresh();
       cancelInFlightSearch();
+      lockFramesRef.current.clear();
       lastCapturedBlobRef.current = null;
       revokeCapturedPhotoUrl();
     },
@@ -502,61 +559,198 @@ export function App({
     resetToAuthGate(null);
   }, [apiClient, authClient, resetToAuthGate]);
 
+  /** Starts a new scan request, aborting any previous one (strict concurrency = 1) */
+  const beginRun = useCallback((origin: ScanOrigin): ScanRun => {
+    scanAbortRef.current?.abort();
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+    inFlightOriginRef.current = origin;
+    setIsScanning(true);
+    setEnrichFailure(null);
+    setShellNotice(null);
+    setShellNoticeCanRetry(false);
+    return {
+      controller,
+      sequence: ++scanSequenceRef.current,
+      generation: sessionGenerationRef.current,
+    };
+  }, []);
+
+  const isRunStale = useCallback(
+    (run: ScanRun) =>
+      run.controller.signal.aborted ||
+      scanSequenceRef.current !== run.sequence ||
+      sessionGenerationRef.current !== run.generation,
+    [],
+  );
+
+  const endRun = useCallback(() => {
+    scanAbortRef.current = null;
+    inFlightOriginRef.current = null;
+    setIsScanning(false);
+  }, []);
+
+  const releaseArTarget = useCallback((arTargetId: string | undefined) => {
+    if (arTargetId) {
+      setArSnapshot(arEngineRef.current.onScanError(arTargetId).snapshot);
+    }
+  }, []);
+
+  const markQuotaExhausted = useCallback((error: ApiError) => {
+    if (error.code !== "RATE_LIMIT_EXCEEDED") {
+      return;
+    }
+    setSession((prev) =>
+      prev
+        ? { ...prev, quotaRemaining: 0, resetAt: error.resetAt ?? prev.resetAt }
+        : prev,
+    );
+  }, []);
+
+  const completeScan = useCallback(
+    (scan: CommittedScan, result: ScanResponse) => {
+      clearEnrichState();
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              quotaRemaining: result.quotaRemaining,
+              dailyLimit: result.dailyLimit,
+              resetAt: result.resetAt,
+            }
+          : prev,
+      );
+
+      if (result.status === "FOUND") {
+        // Keep RAM-only snapshot ready for optional IG Story share (never persisted to storage)
+        lastCapturedBlobRef.current = scan.images.story ?? scan.images.scan;
+        const savedAt = new Date(clockRef.current()).toISOString();
+        setHistoryEntries(resolvedHistoryStore.save(result, savedAt));
+      }
+
+      if (scan.arTargetId) {
+        const afterScan = arEngineRef.current.onScanResult(
+          scan.arTargetId,
+          result,
+          scan.arHash ?? null,
+        );
+        setArSnapshot(afterScan.snapshot);
+      }
+
+      setScanResult(result);
+    },
+    [clearEnrichState, resolvedHistoryStore],
+  );
+
+  const findFreshLocalProfile = useCallback(
+    (preview: ScanIdentifiedResponse): ScanFoundResponse | null => {
+      const entry = resolvedHistoryStore
+        .list()
+        .find((item) => item.profile.slug === preview.slug);
+      if (!entry) {
+        return null;
+      }
+      const ageMs = clockRef.current() - Date.parse(entry.profile.updatedAt);
+      if (!(ageMs >= 0 && ageMs < LOCAL_PROFILE_FRESH_MS)) {
+        return null;
+      }
+      return {
+        ...entry.profile,
+        identity: {
+          ...entry.profile.identity,
+          confidence: preview.identity.confidence,
+        },
+        status: "FOUND",
+        source: "cache",
+        quotaRemaining: preview.quotaRemaining,
+        dailyLimit: preview.dailyLimit,
+        resetAt: preview.resetAt,
+      };
+    },
+    [resolvedHistoryStore],
+  );
+
+  /** Stage 2: needs only the identified vehicle, never the camera or the photo */
+  const runEnrichStage = useCallback(
+    async (
+      run: ScanRun,
+      scan: CommittedScan,
+      preview: ScanIdentifiedResponse,
+    ) => {
+      const result = await withRequestTimeout(
+        run.controller.signal,
+        ENRICH_TIMEOUT_MS,
+        (signal) =>
+          apiClient.enrichCar!(idTokenRef.current, {
+            slug: preview.slug,
+            identity: preview.identity,
+            signal,
+          }),
+      );
+      if (isRunStale(run)) {
+        return;
+      }
+      endRun();
+
+      if (result.ok) {
+        completeScan(scan, result.data);
+        return;
+      }
+      if (isAuthRejectionCode(result.error.code)) {
+        resetToAuthGate(formatApiErrorMessage(result.error));
+        return;
+      }
+
+      // Keep the identified vehicle on screen and offer a Stage-2-only retry
+      markQuotaExhausted(result.error);
+      releaseArTarget(scan.arTargetId);
+      const canRetry = isRetryableApiError(result.error);
+      pendingEnrichRef.current = canRetry ? { scan, preview } : null;
+      setEnrichFailure({
+        message: formatApiErrorMessage(
+          result.error,
+          activeSessionRef.current?.dailyLimit,
+        ),
+        canRetry,
+      });
+    },
+    [
+      apiClient,
+      completeScan,
+      endRun,
+      isRunStale,
+      markQuotaExhausted,
+      releaseArTarget,
+      resetToAuthGate,
+    ],
+  );
+
   const executeScan = useCallback(
-    async ({
-      origin,
-      prepareImage,
-      prepareStoryFrame,
-      arTargetId,
-      arHash,
-    }: ExecuteScanParams) => {
+    async ({ origin, prepareImages, arTargetId, arHash }: ExecuteScanParams) => {
       if (!activeSessionRef.current) {
         return;
       }
       const token = idTokenRef.current;
-
-      // Strict concurrency = 1: abort any previous in-flight scan immediately
-      scanAbortRef.current?.abort();
-      const controller = new AbortController();
-      scanAbortRef.current = controller;
-      inFlightOriginRef.current = origin;
-      const scanSeq = ++scanSequenceRef.current;
-      const scanGeneration = sessionGenerationRef.current;
+      const run = beginRun(origin);
 
       if (origin === "manual") {
         const overrideUpdate = arEngineRef.current.onManualOverride();
         setArSnapshot(overrideUpdate.snapshot);
       }
 
-      setIsScanning(true);
       setScanResult(null);
-      setIdentifiedPreview(null);
-      setShellNotice(null);
-      setShellNoticeCanRetry(false);
+      clearEnrichState();
       lastFailedScanRef.current = null;
 
-      let compressedBlob: Blob;
-      let storyBlob: Blob | null = null;
+      let images: ScanImages;
       try {
-        compressedBlob = await prepareImage();
-        if (prepareStoryFrame) {
-          storyBlob = await prepareStoryFrame().catch(() => null);
-        }
+        images = await prepareImages();
       } catch (err) {
-        if (
-          controller.signal.aborted ||
-          scanSequenceRef.current !== scanSeq ||
-          sessionGenerationRef.current !== scanGeneration
-        ) {
+        if (isRunStale(run)) {
           return;
         }
-        scanAbortRef.current = null;
-        inFlightOriginRef.current = null;
-        setIsScanning(false);
-        if (origin === "auto" && arTargetId) {
-          const errorUpdate = arEngineRef.current.onScanError(arTargetId);
-          setArSnapshot(errorUpdate.snapshot);
-        }
+        endRun();
+        releaseArTarget(arTargetId);
         setShellNotice(
           err instanceof Error
             ? err.message
@@ -565,102 +759,47 @@ export function App({
         return;
       }
 
-      if (
-        controller.signal.aborted ||
-        scanSequenceRef.current !== scanSeq ||
-        sessionGenerationRef.current !== scanGeneration
-      ) {
+      if (isRunStale(run)) {
         return;
       }
+
+      const scan: CommittedScan = { origin, images, arTargetId, arHash };
 
       // 2-Stage Progressive Scan when supported by API client (Stage 1 Identify -> Stage 2 Enrich)
-      let finalResult: Awaited<ReturnType<WainkApiClient["scanCar"]>>;
-      if (apiClient.identifyCar && apiClient.enrichCar) {
-        const identifyRes = await apiClient.identifyCar(token, {
-          image: compressedBlob,
-          signal: controller.signal,
-        });
+      const supportsStages = Boolean(
+        apiClient.identifyCar && apiClient.enrichCar,
+      );
+      const result = await withRequestTimeout<ScanIdentifyResponse>(
+        run.controller.signal,
+        supportsStages
+          ? IDENTIFY_TIMEOUT_MS
+          : IDENTIFY_TIMEOUT_MS + ENRICH_TIMEOUT_MS,
+        (signal) =>
+          supportsStages
+            ? apiClient.identifyCar!(token, { image: images.scan, signal })
+            : apiClient.scanCar(token, { image: images.scan, signal }),
+      );
 
-        if (
-          controller.signal.aborted ||
-          scanSequenceRef.current !== scanSeq ||
-          sessionGenerationRef.current !== scanGeneration
-        ) {
-          return;
-        }
-
-        if (!identifyRes.ok) {
-          finalResult = identifyRes;
-        } else if (identifyRes.data.status === "IDENTIFIED") {
-          // Immediately surface identified vehicle name/year + skeleton loading while Stage 2 enriches
-          setSession((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  quotaRemaining: identifyRes.data.quotaRemaining,
-                  dailyLimit: identifyRes.data.dailyLimit,
-                  resetAt: identifyRes.data.resetAt,
-                }
-              : prev,
-          );
-          setIdentifiedPreview(identifyRes.data);
-
-          finalResult = await apiClient.enrichCar(token, {
-            slug: identifyRes.data.slug,
-            identity: identifyRes.data.identity,
-            signal: controller.signal,
-          });
-        } else {
-          finalResult = { ok: true, data: identifyRes.data };
-        }
-      } else {
-        finalResult = await apiClient.scanCar(token, {
-          image: compressedBlob,
-          signal: controller.signal,
-        });
-      }
-
-      if (
-        controller.signal.aborted ||
-        scanSequenceRef.current !== scanSeq ||
-        sessionGenerationRef.current !== scanGeneration
-      ) {
+      if (isRunStale(run)) {
         return;
       }
 
-      scanAbortRef.current = null;
-      inFlightOriginRef.current = null;
-      setIsScanning(false);
-      setIdentifiedPreview(null);
-
-      const result = finalResult;
-
       if (!result.ok) {
+        endRun();
         if (isAuthRejectionCode(result.error.code)) {
           resetToAuthGate(formatApiErrorMessage(result.error));
           return;
         }
-        if (result.error.code === "RATE_LIMIT_EXCEEDED") {
-          setSession((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  quotaRemaining: 0,
-                  resetAt: result.error.resetAt ?? prev.resetAt,
-                }
-              : prev,
-          );
-        }
-        if (origin === "auto" && arTargetId) {
-          const errorUpdate = arEngineRef.current.onScanError(arTargetId);
-          setArSnapshot(errorUpdate.snapshot);
-        }
+        markQuotaExhausted(result.error);
+        releaseArTarget(arTargetId);
         const canRetry = isRetryableApiError(result.error);
         if (canRetry) {
+          // Retry resends the photo already taken; the phone may no longer point at the vehicle
           lastFailedScanRef.current = {
-            origin: "manual",
-            prepareImage,
-            prepareStoryFrame,
+            origin,
+            arTargetId,
+            arHash,
+            prepareImages: async () => images,
           };
         }
         setShellNoticeCanRetry(canRetry);
@@ -673,49 +812,58 @@ export function App({
         return;
       }
 
+      if (result.data.status !== "IDENTIFIED") {
+        endRun();
+        completeScan(scan, result.data);
+        return;
+      }
+
+      const preview = result.data;
+      const localProfile = findFreshLocalProfile(preview);
+      if (localProfile) {
+        endRun();
+        completeScan(scan, localProfile);
+        return;
+      }
+
+      // Immediately surface identified vehicle name/year + skeleton loading while Stage 2 enriches
       setSession((prev) =>
         prev
           ? {
               ...prev,
-              quotaRemaining: result.data.quotaRemaining,
-              dailyLimit: result.data.dailyLimit,
-              resetAt: result.data.resetAt,
+              quotaRemaining: preview.quotaRemaining,
+              dailyLimit: preview.dailyLimit,
+              resetAt: preview.resetAt,
             }
           : prev,
       );
-
-      if (result.data.status === "FOUND") {
-        // Keep RAM-only snapshot ready for optional IG Story share (never persisted to storage)
-        lastCapturedBlobRef.current = storyBlob ?? compressedBlob;
-        const savedAt = new Date(clockRef.current()).toISOString();
-        setHistoryEntries(resolvedHistoryStore.save(result.data, savedAt));
-      }
-
-      if (origin === "auto" && arTargetId) {
-        const afterScan = arEngineRef.current.onScanResult(
-          arTargetId,
-          result.data,
-          arHash ?? null,
-        );
-        setArSnapshot(afterScan.snapshot);
-
-        if (result.data.status === "FOUND") {
-          lastResultOriginRef.current = "auto";
-          setScanResult(result.data);
-        } else {
-          // Auto-AR UNKNOWN resets reticle gracefully to standby without intrusive banners/modals
-          if (lastResultOriginRef.current === "auto") {
-            setScanResult(null);
-          }
-        }
-        return;
-      }
-
-      lastResultOriginRef.current = "manual";
-      setScanResult(result.data);
+      setIdentifiedPreview(preview);
+      await runEnrichStage(run, scan, preview);
     },
-    [apiClient, resetToAuthGate, resolvedHistoryStore],
+    [
+      apiClient,
+      beginRun,
+      clearEnrichState,
+      completeScan,
+      endRun,
+      findFreshLocalProfile,
+      isRunStale,
+      markQuotaExhausted,
+      releaseArTarget,
+      resetToAuthGate,
+      runEnrichStage,
+    ],
   );
+
+  const handleRetryEnrich = useCallback(() => {
+    const pending = pendingEnrichRef.current;
+    if (!pending || !activeSessionRef.current) {
+      return;
+    }
+    pendingEnrichRef.current = null;
+    const run = beginRun(pending.scan.origin);
+    void runEnrichStage(run, pending.scan, pending.preview);
+  }, [beginRun, runEnrichStage]);
 
   const computeCropHashForVideo = useCallback(
     (videoEl: HTMLVideoElement | null, box: NormalizedBox): string | null => {
@@ -741,7 +889,7 @@ export function App({
   );
 
   const applyArUpdate = useCallback(
-    (update: ArEngineUpdateResult, videoEl: HTMLVideoElement | null) => {
+    (update: ArEngineUpdateResult) => {
       setArSnapshot(update.snapshot);
 
       if (update.shouldAbortScan) {
@@ -749,44 +897,12 @@ export function App({
       }
 
       if (update.cacheHit) {
-        lastResultOriginRef.current = "auto";
+        clearEnrichState();
         setScanResult(update.cacheHit);
         setShellNotice(null);
-        return;
-      }
-
-      if (update.scanRequest && videoEl) {
-        if (lastResultOriginRef.current === "auto") {
-          setScanResult(null);
-        }
-        const request = update.scanRequest;
-        void executeScan({
-          origin: "auto",
-          arTargetId: request.targetId,
-          arHash: request.hash,
-          prepareImage: () =>
-            resolvedImageProcessor.captureCropFromVideo
-              ? resolvedImageProcessor.captureCropFromVideo(
-                  videoEl,
-                  request.box,
-                )
-              : resolvedImageProcessor.captureFromVideo(videoEl),
-          prepareStoryFrame: () =>
-            resolvedImageProcessor.captureFromVideo(videoEl),
-        });
-        return;
-      }
-
-      if (
-        lastResultOriginRef.current === "auto" &&
-        (update.snapshot.phase === "IDLE" ||
-          (update.snapshot.phase === "TRACKING" &&
-            update.snapshot.activeResult === null))
-      ) {
-        setScanResult(null);
       }
     },
-    [cancelInFlightScan, executeScan, resolvedImageProcessor],
+    [cancelInFlightScan, clearEnrichState],
   );
 
   const handleArFrame = useCallback(
@@ -800,7 +916,7 @@ export function App({
         nowMs,
         (box) => computeCropHashForVideo(videoEl, box),
       );
-      applyArUpdate(update, videoEl);
+      applyArUpdate(update);
     },
     [applyArUpdate, computeCropHashForVideo],
   );
@@ -921,11 +1037,16 @@ export function App({
         clockRef.current(),
         (box) => computeCropHashForVideo(videoEl, box),
       );
+      if (scanAbortRef.current) {
+        // A committed scan keeps running; this tap only moves the local focus
+        setArSnapshot(update.snapshot);
+        return;
+      }
       setScanResult(null);
-      setIdentifiedPreview(null);
-      applyArUpdate(update, videoEl);
+      clearEnrichState();
+      applyArUpdate(update);
     },
-    [applyArUpdate, computeCropHashForVideo],
+    [applyArUpdate, clearEnrichState, computeCropHashForVideo],
   );
 
   const handleToggleArPause = useCallback(() => {
@@ -937,30 +1058,99 @@ export function App({
     }
   }, [cancelInFlightScan]);
 
+  /** Silently keeps the sharpest frame of the current Hold-to-Lock in RAM */
+  const handleLockFrameSample = useCallback(
+    (videoElement: HTMLVideoElement) => {
+      const target = arEngineRef.current
+        .getSnapshot()
+        .cars.find((car) => car.isActive);
+      const grabbed = resolvedImageProcessor.grabFrame?.(
+        videoElement,
+        target?.box,
+      );
+      if (grabbed) {
+        lockFramesRef.current.offer({
+          ...grabbed,
+          targetId: target?.id ?? null,
+          box: target?.box ?? null,
+        });
+      }
+    },
+    [resolvedImageProcessor],
+  );
+
+  const handleLockFrameDiscard = useCallback(() => {
+    lockFramesRef.current.clear();
+  }, []);
+
+  const captureScanImages = useCallback(
+    async (
+      videoElement: HTMLVideoElement,
+      frame: LockFrame | null,
+      box: NormalizedBox | null,
+    ): Promise<ScanImages> => {
+      const { captureFromCanvas, captureCropFromVideo } = resolvedImageProcessor;
+      if (frame && captureFromCanvas) {
+        try {
+          const [scan, story] = await Promise.all([
+            captureFromCanvas(frame.canvas, frame.box ?? undefined),
+            frame.box
+              ? captureFromCanvas(frame.canvas).catch(() => null)
+              : null,
+          ]);
+          return { scan, story };
+        } finally {
+          releaseLockFrame(frame);
+        }
+      }
+
+      if (!box || !captureCropFromVideo) {
+        return {
+          scan: await resolvedImageProcessor.captureFromVideo(videoElement),
+          story: null,
+        };
+      }
+      const [scan, story] = await Promise.all([
+        captureCropFromVideo(videoElement, box),
+        resolvedImageProcessor.captureFromVideo(videoElement).catch(() => null),
+      ]);
+      return { scan, story };
+    },
+    [resolvedImageProcessor],
+  );
+
   const handleShutterCapture = useCallback(
     (videoElement: HTMLVideoElement) => {
+      handleLockFrameSample(videoElement);
+
       // Hold-to-Lock: lock active tracked vehicle if present (with dHash session cache + tight crop),
       // otherwise fall back seamlessly to scanning the center reticle full frame.
       const lockUpdate = arEngineRef.current.lockActiveTarget(
         clockRef.current(),
         (box) => computeCropHashForVideo(videoElement, box),
       );
-      if (lockUpdate.cacheHit || lockUpdate.scanRequest) {
-        applyArUpdate(lockUpdate, videoElement);
+      applyArUpdate(lockUpdate);
+      if (lockUpdate.cacheHit) {
+        lockFramesRef.current.clear();
         return;
       }
 
+      const request = lockUpdate.scanRequest;
+      const frame = lockFramesRef.current.take(request?.targetId ?? null);
       void executeScan({
-        origin: "manual",
-        prepareImage: () =>
-          resolvedImageProcessor.captureFromVideo(videoElement),
+        origin: request ? "locked" : "manual",
+        arTargetId: request?.targetId,
+        arHash: request?.hash,
+        prepareImages: () =>
+          captureScanImages(videoElement, frame, request?.box ?? null),
       });
     },
     [
       applyArUpdate,
+      captureScanImages,
       computeCropHashForVideo,
       executeScan,
-      resolvedImageProcessor,
+      handleLockFrameSample,
     ],
   );
 
@@ -968,7 +1158,10 @@ export function App({
     (file: File) => {
       void executeScan({
         origin: "manual",
-        prepareImage: () => resolvedImageProcessor.processFile(file),
+        prepareImages: async () => ({
+          scan: await resolvedImageProcessor.processFile(file),
+          story: null,
+        }),
       });
     },
     [executeScan, resolvedImageProcessor],
@@ -983,8 +1176,6 @@ export function App({
     const dismissed = arEngineRef.current.dismissResult();
     setArSnapshot(dismissed.snapshot);
     setScanResult(null);
-    setIdentifiedPreview(null);
-    lastResultOriginRef.current = null;
   }, [cancelInFlightScan]);
 
   const handleDismissNotice = useCallback(() => {
@@ -1158,11 +1349,11 @@ export function App({
     setRefreshFeedback(null);
     // Clear previous floating card so returning from Detail/History never leaves a stuck overlay
     setScanResult(null);
-    setIdentifiedPreview(null);
+    clearEnrichState();
     const dismissed = arEngineRef.current.dismissResult();
     setArSnapshot(dismissed.snapshot);
     setActiveView("camera");
-  }, [cancelInFlightRefresh, revokeCapturedPhotoUrl]);
+  }, [cancelInFlightRefresh, clearEnrichState, revokeCapturedPhotoUrl]);
 
   const handleRefreshDetail = useCallback(async () => {
     if (!activeSessionRef.current || !selectedProfile || isRefreshing) {
@@ -1331,9 +1522,15 @@ export function App({
           isScanning={isScanning}
           scanResult={scanResult}
           identifiedPreview={identifiedPreview}
+          enrichError={enrichFailure?.message ?? null}
+          onRetryEnrich={
+            enrichFailure?.canRetry ? handleRetryEnrich : undefined
+          }
           arSnapshot={arSnapshot}
           arDetectorStatus={arDetectorStatus}
           onShutterCapture={handleShutterCapture}
+          onLockFrameSample={handleLockFrameSample}
+          onLockFrameDiscard={handleLockFrameDiscard}
           onTestPhotoSelect={handleTestPhotoSelect}
           onDismissUnknown={handleDismissUnknown}
           onDismissResult={handleDismissResult}

@@ -161,6 +161,11 @@ export function sanitizeCarProfile(raw: unknown): CarProfile | null {
     generation: asSafeString(candidate.identity.generation),
     yearRange: asSafeString(candidate.identity.yearRange),
     bodyType: asSafeString(candidate.identity.bodyType),
+    ...(candidate.identity.vehicleType === "motorcycle"
+      ? { vehicleType: "motorcycle" as const }
+      : candidate.identity.vehicleType === "car"
+        ? { vehicleType: "car" as const }
+        : {}),
     confidence: asSafeNumber(candidate.identity.confidence),
   };
 

@@ -51,6 +51,49 @@ export interface BrowserImageProcessorOptions {
   loadImageFromBlob?: (blob: Blob) => Promise<LoadedImageSource>;
 }
 
+// The 9x8 dHash sample averages motion blur away, so sharpness uses its own larger sample.
+const SHARPNESS_SAMPLE_WIDTH = 160;
+const SHARPNESS_SAMPLE_HEIGHT = 120;
+const FULL_FRAME_BOX: NormalizedBox = { x: 0, y: 0, width: 1, height: 1 };
+
+/** Mean absolute luminance gradient: higher means sharper. */
+export function computeFrameSharpness(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+): number {
+  if (width < 2 || height < 2 || rgba.length < width * height * 4) {
+    return 0;
+  }
+
+  let gradientSum = 0;
+  let sampleCount = 0;
+
+  for (let y = 1; y < height; y += 1) {
+    for (let x = 1; x < width; x += 1) {
+      const idx = (y * width + x) * 4;
+      const leftIdx = idx - 4;
+      const topIdx = idx - width * 4;
+
+      const luma =
+        0.299 * rgba[idx]! + 0.587 * rgba[idx + 1]! + 0.114 * rgba[idx + 2]!;
+      const leftLuma =
+        0.299 * rgba[leftIdx]! +
+        0.587 * rgba[leftIdx + 1]! +
+        0.114 * rgba[leftIdx + 2]!;
+      const topLuma =
+        0.299 * rgba[topIdx]! +
+        0.587 * rgba[topIdx + 1]! +
+        0.114 * rgba[topIdx + 2]!;
+
+      gradientSum += Math.abs(luma - leftLuma) + Math.abs(luma - topLuma);
+      sampleCount += 1;
+    }
+  }
+
+  return sampleCount > 0 ? gradientSum / sampleCount : 0;
+}
+
 export function computeScaledDimensions(
   width: number,
   height: number,
@@ -242,6 +285,51 @@ export function createBrowserImageProcessor(
     return compressSurface(surface);
   }
 
+  function readCropPixels(
+    source: CanvasImageSource,
+    sourceWidth: number,
+    sourceHeight: number,
+    box: NormalizedBox,
+    sampleWidth: number,
+    sampleHeight: number,
+  ): Uint8ClampedArray | null {
+    if (
+      sourceWidth <= 0 ||
+      sourceHeight <= 0 ||
+      sampleWidth <= 0 ||
+      sampleHeight <= 0
+    ) {
+      return null;
+    }
+
+    try {
+      if (!sampleCanvas) {
+        sampleCanvas = document.createElement("canvas");
+      }
+      sampleCanvas.width = sampleWidth;
+      sampleCanvas.height = sampleHeight;
+      const ctx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) {
+        return null;
+      }
+      const crop = computePaddedCropRect(box, sourceWidth, sourceHeight, 0.04);
+      ctx.drawImage(
+        source,
+        crop.sx,
+        crop.sy,
+        crop.sw,
+        crop.sh,
+        0,
+        0,
+        sampleWidth,
+        sampleHeight,
+      );
+      return ctx.getImageData(0, 0, sampleWidth, sampleHeight).data;
+    } catch {
+      return null;
+    }
+  }
+
   return {
     async captureFromVideo(videoElement: HTMLVideoElement): Promise<Blob> {
       const width = videoElement.videoWidth;
@@ -268,44 +356,75 @@ export function createBrowserImageProcessor(
       return renderCropAndCompress(videoElement, width, height, box);
     },
 
+    async captureFromCanvas(
+      canvas: HTMLCanvasElement,
+      box?: NormalizedBox,
+    ): Promise<Blob> {
+      const width = canvas.width;
+      const height = canvas.height;
+      if (width <= 0 || height <= 0) {
+        throw new Error("Frame kamera tidak valid.");
+      }
+      return box
+        ? renderCropAndCompress(canvas, width, height, box)
+        : renderAndCompress(canvas, width, height);
+    },
+
+    grabFrame(
+      videoElement: HTMLVideoElement,
+      box?: NormalizedBox,
+    ): { canvas: HTMLCanvasElement; sharpness: number } | null {
+      const width = videoElement.videoWidth;
+      const height = videoElement.videoHeight;
+      if (width <= 0 || height <= 0) {
+        return null;
+      }
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          return null;
+        }
+        ctx.drawImage(videoElement, 0, 0, width, height);
+        const rgba = readCropPixels(
+          canvas,
+          width,
+          height,
+          box ?? FULL_FRAME_BOX,
+          SHARPNESS_SAMPLE_WIDTH,
+          SHARPNESS_SAMPLE_HEIGHT,
+        );
+        return {
+          canvas,
+          sharpness: rgba
+            ? computeFrameSharpness(
+                rgba,
+                SHARPNESS_SAMPLE_WIDTH,
+                SHARPNESS_SAMPLE_HEIGHT,
+              )
+            : 0,
+        };
+      } catch {
+        return null;
+      }
+    },
+
     sampleCropPixels(
       videoElement: HTMLVideoElement,
       box: NormalizedBox,
       sampleWidth: number,
       sampleHeight: number,
     ): Uint8ClampedArray | null {
-      const width = videoElement.videoWidth;
-      const height = videoElement.videoHeight;
-      if (width <= 0 || height <= 0 || sampleWidth <= 0 || sampleHeight <= 0) {
-        return null;
-      }
-
-      try {
-        if (!sampleCanvas) {
-          sampleCanvas = document.createElement("canvas");
-        }
-        sampleCanvas.width = sampleWidth;
-        sampleCanvas.height = sampleHeight;
-        const ctx = sampleCanvas.getContext("2d", { willReadFrequently: true });
-        if (!ctx) {
-          return null;
-        }
-        const crop = computePaddedCropRect(box, width, height, 0.04);
-        ctx.drawImage(
-          videoElement,
-          crop.sx,
-          crop.sy,
-          crop.sw,
-          crop.sh,
-          0,
-          0,
-          sampleWidth,
-          sampleHeight,
-        );
-        return ctx.getImageData(0, 0, sampleWidth, sampleHeight).data;
-      } catch {
-        return null;
-      }
+      return readCropPixels(
+        videoElement,
+        videoElement.videoWidth,
+        videoElement.videoHeight,
+        box,
+        sampleWidth,
+        sampleHeight,
+      );
     },
 
     async processFile(file: Blob): Promise<Blob> {

@@ -208,7 +208,7 @@ export class ArTrackerEngine {
       })
       .slice(0, this.maxTrackedCars);
 
-    // 2. If zero cars in frame -> IDLE (abort any in-flight scan)
+    // 2. If zero cars in frame -> IDLE (only auto-abort in autoScan mode; explicit Hold-to-Lock keeps running)
     if (candidates.length === 0) {
       const wasScanning = this.phase === "SCANNING";
       this.tracked = [];
@@ -224,7 +224,7 @@ export class ArTrackerEngine {
 
       return {
         snapshot: this.getSnapshot(),
-        shouldAbortScan: wasScanning,
+        shouldAbortScan: this.autoScan ? wasScanning : false,
         scanRequest: null,
         cacheHit: null,
       };
@@ -257,7 +257,7 @@ export class ArTrackerEngine {
 
       return {
         snapshot: this.getSnapshot(),
-        shouldAbortScan: wasScanning,
+        shouldAbortScan: this.autoScan ? wasScanning : false,
         scanRequest: null,
         cacheHit: null,
       };
@@ -454,6 +454,11 @@ export class ArTrackerEngine {
     result: ScanResponse,
     hash: string | null,
   ): ArEngineUpdateResult {
+    // Always populate session dHash cache on FOUND even if user lowered the phone during enrichment
+    if (result.status === "FOUND" && hash) {
+      this.sessionCache.set(hash, result);
+    }
+
     if (this.phase !== "SCANNING" || this.activeCarId !== targetId) {
       return {
         snapshot: this.getSnapshot(),
@@ -464,9 +469,6 @@ export class ArTrackerEngine {
     }
 
     if (result.status === "FOUND") {
-      if (hash) {
-        this.sessionCache.set(hash, result);
-      }
       this.activeResult = result;
       this.phase = "RESULT_LOCKED";
       this.stabilityProgress = 1;

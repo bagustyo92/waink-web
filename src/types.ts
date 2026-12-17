@@ -195,6 +195,15 @@ export interface ImageProcessor {
     videoElement: HTMLVideoElement,
     box: NormalizedBox,
   ): Promise<Blob>;
+  /** Silently snapshots the current frame into RAM and scores its sharpness */
+  grabFrame?(
+    videoElement: HTMLVideoElement,
+    box?: NormalizedBox,
+  ): { canvas: HTMLCanvasElement; sharpness: number } | null;
+  captureFromCanvas?(
+    canvas: HTMLCanvasElement,
+    box?: NormalizedBox,
+  ): Promise<Blob>;
   sampleCropPixels?(
     videoElement: HTMLVideoElement,
     box: NormalizedBox,

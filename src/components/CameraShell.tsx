@@ -10,7 +10,16 @@ import type {
 import { ArOverlay, type VideoViewportMetrics } from "./ArOverlay";
 import { WainkSummaryCard } from "./WainkSummaryCard";
 
-export const HOLD_LOCK_DURATION_MS = 1200;
+export const HOLD_LOCK_DURATION_MS = 750;
+
+/** Hold progress at which an extra frame is sampled; the final one is taken at 100% */
+const LOCK_SAMPLE_POINTS = [0.3, 0.65] as const;
+
+const LOCK_FLASH_MS = 450;
+const LOCK_HINT_MS = 1400;
+
+/** "flash" = green check on the button, "hint" = only the status line still says it is safe to let go */
+type LockConfirmation = "none" | "flash" | "hint";
 
 const INITIAL_VIEWPORT: VideoViewportMetrics = {
   videoWidth: 0,
@@ -28,9 +37,13 @@ export interface CameraShellProps {
   isScanning: boolean;
   scanResult: ScanResponse | null;
   identifiedPreview?: ScanIdentifiedResponse | null;
+  enrichError?: string | null;
+  onRetryEnrich?: () => void;
   arSnapshot: ArTrackerSnapshot;
   arDetectorStatus: ArDetectorStatus;
   onShutterCapture: (videoElement: HTMLVideoElement) => void;
+  onLockFrameSample?: (videoElement: HTMLVideoElement) => void;
+  onLockFrameDiscard?: () => void;
   onTestPhotoSelect: (file: File) => void;
   onDismissUnknown: () => void;
   onDismissResult?: () => void;
@@ -54,6 +67,8 @@ function formatArStatusLine(params: {
   lockProgress: number;
   isScanning: boolean;
   isEnriching: boolean;
+  hasEnrichError: boolean;
+  lockConfirmation: LockConfirmation;
 }): string {
   const {
     detectorStatus,
@@ -62,13 +77,21 @@ function formatArStatusLine(params: {
     lockProgress,
     isScanning,
     isEnriching,
+    hasEnrichError,
+    lockConfirmation,
   } = params;
 
   if (isEnriching) {
-    return "TARGET IDENTIFIED · LOADING MARKET DATA...";
+    return "TERIDENTIFIKASI · MEMUAT HARGA...";
+  }
+  if (lockConfirmation !== "none") {
+    return "TERKUNCI · BOLEH LEPAS & TURUNKAN HP";
   }
   if (isScanning) {
-    return "TARGET LOCKED · ANALYZING VEHICLE...";
+    return "MENGANALISIS KENDARAAN...";
+  }
+  if (hasEnrichError && !isLocking) {
+    return "TERIDENTIFIKASI · HARGA GAGAL DIMUAT";
   }
   if (isLocking) {
     const pct = Math.min(100, Math.round(lockProgress * 100));
@@ -130,6 +153,21 @@ function TargetLockIcon({ active }: { active: boolean }) {
   );
 }
 
+function LockedCheckIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="h-6 w-6 fill-none stroke-current"
+      strokeWidth="3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M5 12.5 10 17.5 19 7" />
+    </svg>
+  );
+}
+
 export function CameraShell({
   session,
   cameraClient,
@@ -139,9 +177,13 @@ export function CameraShell({
   isScanning,
   scanResult,
   identifiedPreview = null,
+  enrichError = null,
+  onRetryEnrich,
   arSnapshot,
   arDetectorStatus,
   onShutterCapture,
+  onLockFrameSample,
+  onLockFrameDiscard,
   onTestPhotoSelect,
   onDismissUnknown,
   onDismissResult,
@@ -169,6 +211,25 @@ export function CameraShell({
   const holdRafRef = useRef<number | null>(null);
   const holdTimerRef = useRef<number | null>(null);
   const holdCompletedRef = useRef(false);
+  const sampleTimersRef = useRef<number[]>([]);
+  const confirmTimersRef = useRef<number[]>([]);
+  const [lockConfirmation, setLockConfirmation] =
+    useState<LockConfirmation>("none");
+
+  const clearLockConfirmation = useCallback(() => {
+    confirmTimersRef.current.forEach((id) => window.clearTimeout(id));
+    confirmTimersRef.current = [];
+    setLockConfirmation("none");
+  }, []);
+
+  const showLockConfirmation = useCallback(() => {
+    clearLockConfirmation();
+    setLockConfirmation("flash");
+    confirmTimersRef.current = [
+      window.setTimeout(() => setLockConfirmation("hint"), LOCK_FLASH_MS),
+      window.setTimeout(() => setLockConfirmation("none"), LOCK_HINT_MS),
+    ];
+  }, [clearLockConfirmation]);
 
   const cancelHoldLock = useCallback(() => {
     holdStartRef.current = null;
@@ -180,11 +241,19 @@ export function CameraShell({
       window.clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
     }
+    sampleTimersRef.current.forEach((id) => window.clearTimeout(id));
+    sampleTimersRef.current = [];
     setIsLocking(false);
     setLockProgress(0);
   }, []);
 
-  useEffect(() => () => cancelHoldLock(), [cancelHoldLock]);
+  useEffect(
+    () => () => {
+      cancelHoldLock();
+      clearLockConfirmation();
+    },
+    [cancelHoldLock, clearLockConfirmation],
+  );
 
   useEffect(() => {
     const videoEl = videoRef.current;
@@ -260,18 +329,21 @@ export function CameraShell({
     holdCompletedRef.current = true;
     cancelHoldLock();
     if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-      navigator.vibrate([20, 30, 35]);
+      navigator.vibrate([25, 35, 50]);
     }
     if (videoRef.current) {
+      showLockConfirmation();
       onShutterCapture(videoRef.current);
     }
-  }, [cancelHoldLock, onShutterCapture]);
+  }, [cancelHoldLock, onShutterCapture, showLockConfirmation]);
 
   const startHoldLock = useCallback(() => {
     if (isScanning || !videoRef.current) {
       return;
     }
     cancelHoldLock();
+    clearLockConfirmation();
+    onLockFrameDiscard?.();
     holdCompletedRef.current = false;
     const startTs = performance.now();
     holdStartRef.current = startTs;
@@ -300,13 +372,30 @@ export function CameraShell({
       holdRafRef.current = requestAnimationFrame(tick);
     }
 
+    // Timers instead of RAF: a throttled RAF would skip the early, usually sharpest, samples
+    sampleTimersRef.current = LOCK_SAMPLE_POINTS.map((point) =>
+      window.setTimeout(() => {
+        if (videoRef.current) {
+          onLockFrameSample?.(videoRef.current);
+        }
+      }, holdLockDurationMs * point),
+    );
+
     // Reliable timer guard (ensures completion even when RAF is throttled or in tests)
     holdTimerRef.current = window.setTimeout(() => {
       if (holdStartRef.current !== null) {
         completeHoldLock();
       }
     }, holdLockDurationMs);
-  }, [cancelHoldLock, completeHoldLock, holdLockDurationMs, isScanning]);
+  }, [
+    cancelHoldLock,
+    clearLockConfirmation,
+    completeHoldLock,
+    holdLockDurationMs,
+    isScanning,
+    onLockFrameDiscard,
+    onLockFrameSample,
+  ]);
 
   const handleLockPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
@@ -314,8 +403,10 @@ export function CameraShell({
   };
 
   const handleLockPointerEnd = () => {
+    // Letting go after the lock completed never cancels the scan
     if (!holdCompletedRef.current) {
       cancelHoldLock();
+      onLockFrameDiscard?.();
     }
   };
 
@@ -342,9 +433,13 @@ export function CameraShell({
   };
 
   const isExhausted = session.quotaRemaining <= 0;
-  const isEnriching = Boolean(identifiedPreview) && scanResult?.status !== "FOUND";
+  const hasPreviewCard =
+    Boolean(identifiedPreview) && scanResult?.status !== "FOUND";
+  const hasEnrichError = hasPreviewCard && Boolean(enrichError);
+  const isEnriching = hasPreviewCard && !hasEnrichError;
   const hasVisibleCard =
-    (scanResult?.status === "FOUND" && !isScanning) || isEnriching;
+    (scanResult?.status === "FOUND" && !isScanning) || hasPreviewCard;
+  const isLockFlash = lockConfirmation === "flash";
   const arStatusLine = formatArStatusLine({
     detectorStatus: arDetectorStatus,
     snapshot: arSnapshot,
@@ -352,13 +447,15 @@ export function CameraShell({
     lockProgress,
     isScanning: isScanning && !isEnriching,
     isEnriching,
+    hasEnrichError,
+    lockConfirmation,
   });
 
   // SVG ring circumference for 68px lock button (radius = 30)
   const ringRadius = 30;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringDashOffset =
-    ringCircumference * (1 - (isScanning ? 1 : lockProgress));
+    ringCircumference * (1 - (isScanning || isLockFlash ? 1 : lockProgress));
 
   return (
     <main
@@ -454,13 +551,15 @@ export function CameraShell({
               }
               result={scanResult?.status === "FOUND" ? scanResult : null}
               identifiedPreview={identifiedPreview}
+              enrichError={enrichError}
+              onRetryEnrich={onRetryEnrich}
               onOpenDetail={onOpenDetail}
               onClose={onDismissResult}
             />
           </div>
         )}
 
-        {!isScanning && !isEnriching && scanResult?.status === "UNKNOWN" && (
+        {!isScanning && !hasPreviewCard && scanResult?.status === "UNKNOWN" && (
           <div
             data-testid="waink-unknown-banner"
             role="status"
@@ -635,7 +734,11 @@ export function CameraShell({
                   cy="34"
                   r={ringRadius}
                   fill="none"
-                  stroke="url(#waink-lock-ring-grad)"
+                  stroke={
+                    isLockFlash
+                      ? "var(--waink-green)"
+                      : "url(#waink-lock-ring-grad)"
+                  }
                   strokeWidth="3.5"
                   strokeLinecap="round"
                   strokeDasharray={ringCircumference}
@@ -643,14 +746,38 @@ export function CameraShell({
                 />
               </svg>
 
+              {isScanning && !isLockFlash && (
+                <span
+                  aria-hidden="true"
+                  data-testid="lock-spinner"
+                  className="pointer-events-none absolute inset-[7px] animate-spin rounded-full border-2 border-transparent border-t-white/80 motion-reduce:animate-none"
+                />
+              )}
+
               <span
+                data-testid="lock-button-core"
+                data-lock-state={
+                  isLockFlash
+                    ? "locked"
+                    : isScanning
+                      ? "scanning"
+                      : isLocking
+                        ? "locking"
+                        : "ready"
+                }
                 className={`flex h-12 w-12 items-center justify-center rounded-full border transition-colors ${
-                  isLocking || isScanning
-                    ? "border-[#a78bfa]/70 bg-[#a78bfa]/25 text-white"
-                    : "border-white/25 bg-[var(--waink-header-bg)]/90 text-white"
+                  isLockFlash
+                    ? "border-[var(--waink-green)] bg-[var(--waink-green)] text-[var(--waink-screen-bg)]"
+                    : isLocking || isScanning
+                      ? "border-[#a78bfa]/70 bg-[#a78bfa]/25 text-white"
+                      : "border-white/25 bg-[var(--waink-header-bg)]/90 text-white"
                 }`}
               >
-                <TargetLockIcon active={isLocking || isScanning} />
+                {isLockFlash ? (
+                  <LockedCheckIcon />
+                ) : (
+                  <TargetLockIcon active={isLocking || isScanning} />
+                )}
               </span>
             </button>
           </div>

@@ -39,7 +39,7 @@ Companion backend repository: **[`waink-api`](https://github.com/bagustyo92/wain
 
 - **GTA 6 WAiNK Aesthetic (`DESIGN.md`):** Matte charcoal `#24262E` header with subtle brand watermark, frosted key–value summary rows, sharp `3px` corners, condensed uppercase display typography (`Barlow Condensed`), white corner targeting reticle, and the 6-petal `WAiNK` icon.
 - **Zero-Friction Auth Gate:** Sign in once with Google at app launch (with automatic silent token refresh) so there is zero login interruption when spotting cars in the wild.
-- **On-Device WebGL Multi-Car Detection:** Powered by `@mediapipe/tasks-vision` — tracks up to 4 cars locally at zero API cost, locks onto 1 active target (`concurrency = 1`) after `0.9s` stability + perceptual dHash deduplication, and aborts stale in-flight requests automatically when switching targets.
+- **On-Device WebGL Multi-Car Detection:** Powered by `@mediapipe/tasks-vision` — tracks up to 4 cars locally at zero API cost, focuses 1 active target (`concurrency = 1`), and scans only on an explicit `750 ms` Hold-to-Lock with perceptual dHash deduplication.
 
 ![WAiNK Mobile AR HUD Wireframe](./docs/diagrams/05-waink-card-wireframe.svg)
 
@@ -48,7 +48,7 @@ Companion backend repository: **[`waink-api`](https://github.com/bagustyo92/wain
 ## Key Features
 
 - **Google Auth Gate + Silent Refresh:** Authenticates via Google Identity Services (GIS) and attaches `Authorization: Bearer <id_token>` to all `waink-api` calls (immune to iOS Safari third-party cookie restrictions).
-- **Live AR Multi-Car Hover Engine:** Detects up to 4 vehicles on-device, highlights the active center-reticle target (or tap any bounding box to override), and auto-scans after `0.9s` lock stability.
+- **Live AR Multi-Car Hover Engine:** Detects up to 4 vehicles on-device, highlights the active center-reticle target (or tap any bounding box to override), and scans when you hold the Lock button for `750 ms`. The sharpest frame of the hold is kept in RAM, so you can let go and lower the phone while prices load. If loading prices fails, retrying does not need a new photo.
 - **Manual Shutter & Gallery Fallback:** Works seamlessly even if live AR auto-lock is paused or when uploading a photo directly.
 - **Client-Side EXIF Stripping & Compression:** Crops and compresses car frames to `<= 1024px` JPEG via `<canvas>` before upload — strips GPS/EXIF metadata on-device.
 - **2-Page Floating AR Summary (`● ○`):**
@@ -141,7 +141,7 @@ Edit `.env` and fill in your API base URL and Google Client ID (`.env` is gitign
 ## How It Works (User Flow)
 
 1. **Launch & Auth Gate:** Sign in once with your Google account. `waink-web` checks `GET /api/session` to display your remaining daily quota (`15/day` default).
-2. **Point Camera at a Car:** The on-device WebGL detector tracks cars in real time. Hold steady for `0.9s` on the center reticle (or tap another detected car box) to trigger a background scan, or tap the manual shutter button.
+2. **Point Camera at a Car:** The on-device WebGL detector tracks cars in real time. Aim at a car (or tap another detected car box) and hold the Lock button for `750 ms`. Once it turns green you can let go and lower the phone.
 3. **Inspect Floating AR Summary:** Swipe/tap the `● ○` indicator to toggle between pricing and quick specs while keeping the live viewfinder active.
 4. **Open Full Detail View:** Tap the floating summary card to pause the camera/WebGL loop and view trim pricing, 3-category general features, pros/cons, and 1-tap marketplace links (`FB Marketplace`, `OLX`, `Mobil123`, `Oto.com`).
 5. **Review Scan History:** Open the History drawer anytime to revisit previously scanned cars from `localStorage`.
@@ -179,7 +179,8 @@ npm run build
 
 Test suites cover:
 - `tests/app.test.tsx` — Auth Gate, GIS login, silent token refresh, and session quota.
-- `tests/arTrackerEngine.test.ts` & `tests/arLiveFlow.test.tsx` — Multi-car focus lock, `0.9s` stability timer, dHash dedup, manual tap override, and `AbortController` cancellation.
+- `tests/arTrackerEngine.test.ts` & `tests/arLiveFlow.test.tsx` — Multi-car focus lock, stability timer, dHash dedup, manual tap override, and `AbortController` cancellation.
+- `tests/decoupledLock.test.tsx` — Hold-to-Lock timing, best-frame capture, lowering the phone mid-scan, Stage-2-only retry, request deadline, and local history reuse.
 - `tests/imageProcessor.test.ts` & `tests/scanFlow.test.tsx` — Client-side cropping, EXIF stripping, `POST /api/scan`, and WAiNK Summary Card.
 - `tests/detailAndHistoryFlow.test.tsx`, `tests/arDetailIntegration.test.tsx`, `tests/scanHistoryStore.test.ts`, `tests/marketplaceLinks.test.ts` — Full Detail View, camera pause/resume, Refresh Harga, LocalStorage history, and marketplace deep-links.
 - `tests/resilience.test.tsx` — Offline banner, `401`, `429`, `502`, and denied camera recovery UX.

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createWainkApiClient } from "../src/adapters/wainkApiClient";
 import { App } from "../src/App";
 import { holdLockToScan } from "./helpers";
@@ -166,6 +166,11 @@ function createScanHarness(overrides?: {
     },
   };
 }
+
+// A vehicle saved by an earlier test would otherwise skip Stage 2 via the local history short-circuit
+beforeEach(() => {
+  localStorage.clear();
+});
 
 describe("waink-web Car Scan & GTA 6 WAiNK Summary Card seam", () => {
   it("captures from Hold-to-Lock, renders Compact WAiNK Summary Card Page 1 with AVG BBM, toggles to Page 2, and closes cleanly with ×", async () => {
